@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<accessLog source="customer-portal" date="2026-12-02">
+    <access documentId="1" count="4"/>
+    <access documentId="3" count="1"/>
+</accessLog>
