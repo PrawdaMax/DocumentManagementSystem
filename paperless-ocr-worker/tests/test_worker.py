@@ -3,7 +3,7 @@ from unittest.mock import Mock, patch
 
 from ocr_worker.worker import BUCKET, RESULT_QUEUE, OcrWorker, extract_text
 
-BODY = b'{"documentId": 1, "title": "Hello", "fileName": "HelloWorld.pdf", "objectKey": "1/HelloWorld.pdf"}'
+BODY = b'{"documentId": 1, "fileName": "HelloWorld.pdf", "objectKey": "3f2c9a1e.pdf"}'
 
 
 def make_worker(pdf=b"%PDF-1.4"):
@@ -19,7 +19,7 @@ def test_on_message_valid_message_sends_result_and_acks(extract_text):
 
     worker.on_message(channel, method, None, BODY)
 
-    storage.get_object.assert_called_once_with(BUCKET, "1/HelloWorld.pdf")
+    storage.get_object.assert_called_once_with(BUCKET, "3f2c9a1e.pdf")
     extract_text.assert_called_once_with(b"%PDF-1.4")
     publish = channel.basic_publish.call_args.kwargs
     assert publish["routing_key"] == RESULT_QUEUE

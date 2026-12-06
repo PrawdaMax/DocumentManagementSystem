@@ -112,6 +112,20 @@ services:
     depends_on:
       - rest
 
+  integration-test:
+    image: eclipse-temurin:25-jdk
+    profiles: [test]
+    working_dir: /app
+    volumes:
+      - ./paperless-rest:/app
+      - maven-cache:/root/.m2
+    command: ./mvnw -B verify -Pintegration-test -Dit.baseUrl=http://frontend
+    depends_on:
+      - frontend
+      - ocr-worker
+      - indexing-worker
+      - genai-worker
+
   ocr-worker:
     build: ./paperless-ocr-worker
     environment:
@@ -156,3 +170,4 @@ volumes:
   rabbitmq-data:
   rustfs-data:
   elasticsearch-data:
+  maven-cache:

@@ -22,7 +22,6 @@ class IndexingWorker:
             document = {
                 "documentId": document_id,
                 "title": message["title"],
-                "fileName": message.get("fileName"),
                 "content": message["content"],
             }
             log.info("Indexing document %s", document_id)
