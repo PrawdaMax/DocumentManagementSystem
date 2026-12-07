@@ -5,11 +5,8 @@ import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.boot.context.event.ApplicationReadyEvent;
 import org.springframework.context.event.EventListener;
-import org.springframework.dao.DataAccessException;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
-
-import java.io.UncheckedIOException;
 
 @Slf4j
 @Component
@@ -25,7 +22,7 @@ public class AccessLogJob {
         try {
             importService.importAll();
             log.info("Access log import finished");
-        } catch (DataAccessException | UncheckedIOException e) {
+        } catch (RuntimeException e) {
             log.error("Access log import aborted, remaining files stay in the input folder", e);
         }
     }

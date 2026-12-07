@@ -50,3 +50,9 @@ Thumbs.db
 .env.*
 !.env.example
 *.log
+
+### Batch ###
+batch-data/*
+!batch-data/input/
+batch-data/input/*
+!batch-data/input/.gitkeep

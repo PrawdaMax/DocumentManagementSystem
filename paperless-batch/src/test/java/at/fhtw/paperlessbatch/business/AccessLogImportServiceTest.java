@@ -8,8 +8,8 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.mockito.ArgumentCaptor;
-import org.springframework.dao.DataAccessResourceFailureException;
 import org.springframework.dao.DataIntegrityViolationException;
+import org.springframework.transaction.CannotCreateTransactionException;
 
 import java.io.IOException;
 import java.nio.file.Files;
@@ -93,9 +93,9 @@ class AccessLogImportServiceTest {
     @Test
     void keepsFileWhenDatabaseIsNotAvailable() throws IOException {
         write("access-log-2026-12-01.xml", VALID_LOG);
-        when(repository.saveAll(any())).thenThrow(new DataAccessResourceFailureException("connection refused"));
+        when(repository.saveAll(any())).thenThrow(new CannotCreateTransactionException("connection refused"));
 
-        assertThatThrownBy(() -> service.importAll()).isInstanceOf(DataAccessResourceFailureException.class);
+        assertThatThrownBy(() -> service.importAll()).isInstanceOf(CannotCreateTransactionException.class);
 
         assertThat(filesIn("input")).containsExactly("access-log-2026-12-01.xml");
     }
