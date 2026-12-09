@@ -15,6 +15,6 @@ public class OcrResultListener {
 
     @RabbitListener(queues = RabbitMqConfig.OCR_RESULT_QUEUE)
     public void onOcrResult(OcrResultMessage message) {
-        documentService.saveOcrResult(message.documentId(), message.content());
+        documentService.saveOcrResult(message.documentId(), message.content(), message.error());
     }
 }

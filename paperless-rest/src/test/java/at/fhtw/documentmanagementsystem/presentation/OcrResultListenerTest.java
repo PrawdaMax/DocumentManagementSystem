@@ -21,8 +21,15 @@ class OcrResultListenerTest {
 
     @Test
     void onOcrResult_savesTextAtDocument() {
-        listener.onOcrResult(new OcrResultMessage(1L, "Hello World"));
+        listener.onOcrResult(new OcrResultMessage(1L, "Hello World", null));
 
-        verify(documentService).saveOcrResult(1L, "Hello World");
+        verify(documentService).saveOcrResult(1L, "Hello World", null);
+    }
+
+    @Test
+    void onOcrResult_passesErrorToService() {
+        listener.onOcrResult(new OcrResultMessage(1L, null, "Unable to get page count"));
+
+        verify(documentService).saveOcrResult(1L, null, "Unable to get page count");
     }
 }

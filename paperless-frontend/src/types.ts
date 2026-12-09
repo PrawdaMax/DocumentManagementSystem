@@ -10,6 +10,8 @@ export interface DocumentDto {
     status: DocumentStatus;
     // OCR-Text, null (oder fehlend) solange der OCR-Worker noch arbeitet
     content?: string | null;
+    // Fehlermeldung, wenn die Texterkennung gescheitert ist (dann bleibt content null)
+    ocrError?: string | null;
     // GenAI-Zusammenfassung bzw. Fehlermeldung, fehlen ganz bei einem Server ohne GenAI-Worker
     summary?: string | null;
     summaryError?: string | null;
