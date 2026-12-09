@@ -19,6 +19,8 @@ export interface DocumentDto {
 
 export interface DocumentUpdateDto {
     title: string;
+    summary?: string | null;
+    content?: string | null;
 }
 
 export interface DocumentHistoryDto {

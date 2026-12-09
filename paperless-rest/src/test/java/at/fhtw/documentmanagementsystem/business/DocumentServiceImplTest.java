@@ -263,6 +263,64 @@ class DocumentServiceImplTest {
     }
 
     @Test
+    void update_summaryAndText_savesBothClearsSummaryErrorAndReindexes() {
+        DocumentEntity existing = document(1L, "Invoice");
+        existing.setStatus(IN_REVIEW);
+        existing.setContent("Helo Wrld");
+        existing.setSummaryError("Gemini error 429: Quota exceeded");
+        when(documentRepository.findById(1L)).thenReturn(Optional.of(existing));
+        when(documentRepository.save(existing)).thenReturn(existing);
+
+        DocumentDto result = documentService.update(1L, DocumentUpdateDto.builder()
+                .title("Invoice").summary("A short invoice.").content("Hello World").build());
+
+        assertThat(result.getSummary()).isEqualTo("A short invoice.");
+        assertThat(result.getSummaryError()).isNull();
+        assertThat(result.getContent()).isEqualTo("Hello World");
+        verify(messagePublisher).sendIndexMessage(new IndexMessage(1L, "Invoice", "Hello World"));
+    }
+
+    @Test
+    void update_textAfterFailedOcr_clearsOcrError() {
+        DocumentEntity existing = document(1L, "Invoice");
+        existing.setStatus(IN_REVIEW);
+        existing.setOcrError("PDFPageCountError: Unable to get page count");
+        when(documentRepository.findById(1L)).thenReturn(Optional.of(existing));
+        when(documentRepository.save(existing)).thenReturn(existing);
+
+        DocumentDto result = documentService.update(1L, DocumentUpdateDto.builder()
+                .title("Invoice").content("Typed by hand").build());
+
+        assertThat(result.getContent()).isEqualTo("Typed by hand");
+        assertThat(result.getOcrError()).isNull();
+    }
+
+    @Test
+    void update_onlyTitle_keepsSummaryAndText() {
+        DocumentEntity existing = document(1L, "Old title");
+        existing.setContent("Hello World");
+        existing.setSummary("A short text.");
+        when(documentRepository.findById(1L)).thenReturn(Optional.of(existing));
+        when(documentRepository.save(existing)).thenReturn(existing);
+
+        DocumentDto result = documentService.update(1L, DocumentUpdateDto.builder().title("New title").build());
+
+        assertThat(result.getSummary()).isEqualTo("A short text.");
+        assertThat(result.getContent()).isEqualTo("Hello World");
+    }
+
+    @Test
+    void update_processingDocument_throwsDocumentLockedException() {
+        DocumentEntity existing = document(1L, "Old title");
+        existing.setStatus(PROCESSING);
+        when(documentRepository.findById(1L)).thenReturn(Optional.of(existing));
+
+        assertThatThrownBy(() -> documentService.update(1L, DocumentUpdateDto.builder().title("New title").build()))
+                .isInstanceOf(DocumentLockedException.class);
+        verify(documentRepository, never()).save(any());
+    }
+
+    @Test
     void saveOcrResult_processingDocument_savesTextKeepsProcessingAndSendsMessages() {
         DocumentEntity existing = document(1L, "Invoice");
         existing.setStatus(PROCESSING);

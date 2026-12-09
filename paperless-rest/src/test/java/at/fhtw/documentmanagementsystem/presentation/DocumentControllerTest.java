@@ -247,6 +247,30 @@ class DocumentControllerTest {
     }
 
     @Test
+    void update_emptySummary_returns400() throws Exception {
+        mockMvc.perform(put("/api/documents/1")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {"title": "Invoice", "summary": ""}
+                                """))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.detail").value(containsString("summary")));
+    }
+
+    @Test
+    void update_processingDocument_returns409() throws Exception {
+        when(documentService.update(eq(1L), any(DocumentUpdateDto.class)))
+                .thenThrow(new DocumentLockedException("Documents cannot be changed while they are being processed"));
+
+        mockMvc.perform(put("/api/documents/1")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {"title": "Invoice", "content": "Hello World"}
+                                """))
+                .andExpect(status().isConflict());
+    }
+
+    @Test
     void delete_existingId_returns204() throws Exception {
         mockMvc.perform(delete("/api/documents/1"))
                 .andExpect(status().isNoContent());

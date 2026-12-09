@@ -16,4 +16,10 @@ public class DocumentUpdateDto {
     @NotBlank
     @Size(max = 255)
     private String title;
+
+    @Size(min = 1, max = 10_000)
+    private String summary;
+
+    @Size(max = 1_000_000)
+    private String content;
 }
