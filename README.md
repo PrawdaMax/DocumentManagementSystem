@@ -121,7 +121,7 @@ docker compose up -d --build
 docker compose run --rm integration-test
 ```
 
-Der zweite Befehl startet einen JDK-Container im Compose-Netz, baut den REST-Server mit Maven, führt die 101
+Der zweite Befehl startet einen JDK-Container im Compose-Netz, baut den REST-Server mit Maven, führt die 91
 Unit-Tests und danach den Integrationstest `DocumentWorkflowIT` aus. Erwartet: `Tests run: 1, Failures: 0` für
 `DocumentWorkflowIT`, `BUILD SUCCESS` und Exit-Code 0. Der erste Lauf dauert etwa eine Minute (Maven lädt die
 Abhängigkeiten in das Volume `maven-cache`), danach nur noch Sekunden.
@@ -247,7 +247,7 @@ Zusammenspiel der Services prüfen die Integrationstests.
 
 **Testabdeckung:** JaCoCo misst die Abdeckung bei `./mvnw verify`, die Berichte liegen unter
 `paperless-rest/target/site/jacoco/index.html` bzw. `paperless-batch/target/site/jacoco/index.html`.
-Stand Sprint 6: REST-Server 101 Tests, 87 % der Zeilen und 87 % der Branches; Batch-Anwendung 12 Unit-Tests und
+Stand Sprint 6: REST-Server 95 Tests, 87 % der Zeilen und 86 % der Branches; Batch-Anwendung 12 Unit-Tests und
 1 Integrationstest.
 
 **CI:** GitHub Actions (`.github/workflows/ci.yml`) führt bei jedem Push sieben Jobs aus: REST-Server,
@@ -265,7 +265,7 @@ Fehler die Logs aller Container.
 | GET     | `/api/documents/{id}`                  | Ein Dokument                             | 200, 404           |
 | GET     | `/api/documents/{id}/file`             | Das PDF, öffnet sich im Browser          | 200, 404, 503      |
 | POST    | `/api/documents`                       | PDF hochladen (`file`, optional `title` und `changedBy`) | 201, 400, 413, 503 |
-| PUT     | `/api/documents/{id}`                  | Titel, Zusammenfassung und OCR-Text ändern | 200, 400, 404, 409, 503 |
+| PUT     | `/api/documents/{id}`                  | Titel ändern                             | 200, 400, 404, 409, 503 |
 | DELETE  | `/api/documents/{id}`                  | Dokument samt Verlauf, PDF und Suchindex | 204, 404, 409, 503 |
 | PATCH   | `/api/documents/{id}/status`           | Status ändern (`status`, optional `comment` und `changedBy`) | 200, 400, 404, 409 |
 | GET     | `/api/documents/{id}/history`          | Statusverlauf, neuester Eintrag zuerst   | 200, 404           |
@@ -276,10 +276,6 @@ gescheitert ist. Im zweiten Fall steht der Grund in `ocrError`.
 Dazu kommen `summary` (die Zusammenfassung) und `summaryError` (der Grund, falls sie fehlgeschlagen ist). Sind
 beide `null`, wird die Zusammenfassung noch erzeugt. `POST /{id}/summary` antwortet mit `409`, solange die OCR
 nicht fertig ist oder wenn sie gescheitert ist.
-
-`PUT /{id}` braucht immer `title`. `summary` und `content` sind optional: Fehlt ein Feld, bleibt es unverändert.
-So kann der Prüfer Fehler von Tesseract oder Gemini korrigieren. Eine eigene Zusammenfassung löscht
-`summaryError`, und ein geänderter Text wird neu indexiert, damit die Suche ihn findet.
 
 ### Prüf-Workflow (zusätzlicher Use Case)
 
@@ -292,9 +288,8 @@ schreibgeschützt. Der Verlauf zeigt jeden Schritt mit Zeitpunkt, Kommentar und 
   die OCR gescheitert, setzt der Server es auf `IN_REVIEW`. Während der Verarbeitung ist nur `REJECTED` möglich, z. B. wenn ein Auftrag
   hängen bleibt.
 - **Ablehnen nur mit Begründung:** `REJECTED` braucht einen Kommentar, sonst antwortet der Server mit `409`.
-- **Gesperrt während der Verarbeitung und im Archiv:** Bei `PROCESSING` und `ARCHIVED` lehnt der Server Änderungen
-  und eine neue Zusammenfassung mit `409` ab. Während der Verarbeitung würde sonst das Ergebnis von OCR oder Gemini
-  die Korrektur des Prüfers überschreiben.
+- **Archiviert ist schreibgeschützt:** Bei `ARCHIVED` lehnt der Server Titeländerung und neue Zusammenfassung mit
+  `409` ab.
 - **Löschen nur bei `RECEIVED` oder `REJECTED`**, sonst `409`. Ein geprüftes Dokument muss erst abgelehnt werden.
 - **Name im Verlauf:** Es gibt keine Benutzerverwaltung. Web-UI und App fragen einmal nach dem Namen und speichern
   ihn lokal (Browser: `localStorage`, App: AsyncStorage auf dem Gerät, bleibt nach Neustart und Updates erhalten).
@@ -338,9 +333,9 @@ Ablauf beim Upload:
    oder den Fehler (z. B. kaputtes oder verschlüsseltes PDF, PDF nicht in RustFS). Kurze Ausfälle von RustFS
    überbrückt der MinIO-Client selbst (bis zu 5 Versuche mit Backoff).
 4. Der REST-Server speichert den Text im Feld `content`, schreibt „OCR completed“ in den Verlauf und schickt das
-   Dokument in die `index-queue`. Nach einer Änderung von Titel oder Text schickt er es erneut. Bei einem Fehler
-   speichert er ihn in `ocrError`, schreibt „OCR failed“ in den Verlauf und setzt den Status auf `IN_REVIEW`. Dann wird
-   nichts indexiert und nichts zusammengefasst, der Prüfer sieht den Grund und kann das Dokument ablehnen und löschen.
+   Dokument in die `index-queue`. Nach einer Titeländerung schickt er es erneut. Bei einem Fehler speichert er ihn in
+   `ocrError`, schreibt „OCR failed“ in den Verlauf und setzt den Status auf `IN_REVIEW`. Dann wird nichts indexiert
+   und nichts zusammengefasst, der Prüfer sieht den Grund und kann das Dokument ablehnen und löschen.
 5. Der Indexing-Worker schreibt es in den Elasticsearch-Index `documents`, die Dokument-ID ist auch die
    Elasticsearch-ID. Ist Elasticsearch nicht erreichbar (Verbindungsfehler, Timeout), versucht er es nach 2, 4, 8
    und 16 Sekunden erneut, also gut 30 Sekunden lang.
@@ -470,7 +465,7 @@ Stacktrace und im REST-Server als WARN.
 - **Längere Ausfälle:** Ist RustFS länger nicht erreichbar, meldet der OCR-Worker das als Fehler, und das Dokument
   geht ohne Text auf `IN_REVIEW`. Eine erneute OCR gibt es nicht, das PDF muss neu hochgeladen werden. Ist
   Elasticsearch länger als etwa 30 Sekunden weg, verwirft der Indexing-Worker die Nachricht, und das Dokument fehlt
-  in der Suche, ohne dass die UI das anzeigt. Eine Änderung von Titel oder Text indexiert es erneut.
+  in der Suche, ohne dass die UI das anzeigt. Eine Titeländerung indexiert es erneut.
   Eine Dead-Letter-Queue haben wir bewusst nicht eingebaut: Die Queues werden vom REST-Server und von den Workern
   deklariert, neue Queue-Argumente müssten überall gleich sein, und RabbitMQ lehnt geänderte Argumente bestehender Queues ab (`PRECONDITION_FAILED`). Jeder
   müsste also seine RabbitMQ-Daten löschen, für einen Fall, der im Normalbetrieb nicht auftritt.

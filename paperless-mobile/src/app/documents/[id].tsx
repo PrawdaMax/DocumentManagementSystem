@@ -9,7 +9,6 @@ import {
     DocumentDto,
     DocumentHistoryDto,
     DocumentStatus,
-    DocumentUpdateDto,
     documentFileUrl,
     errorMessage,
     getDocument,
@@ -19,7 +18,7 @@ import {
     updateDocument,
 } from '@/api';
 import { AppButton } from '@/components/AppButton';
-import { EditDocumentModal } from '@/components/EditDocumentModal';
+import { EditTitleModal } from '@/components/EditTitleModal';
 import { ErrorBox } from '@/components/ErrorBox';
 import { StatusBadge } from '@/components/StatusBadge';
 import { StatusChange } from '@/components/StatusChange';
@@ -77,8 +76,8 @@ export default function DocumentScreen() {
         }
     }
 
-    async function save(update: DocumentUpdateDto) {
-        setDocument(await updateDocument(doc.id, update));
+    async function saveTitle(title: string) {
+        setDocument(await updateDocument(doc.id, title));
         setEditing(false);
     }
 
@@ -217,7 +216,7 @@ export default function DocumentScreen() {
                 </Section>
             </View>
 
-            {editing && <EditDocumentModal document={doc} onSave={save} onCancel={() => setEditing(false)} />}
+            {editing && <EditTitleModal title={doc.title} onSave={saveTitle} onCancel={() => setEditing(false)} />}
         </ScrollView>
     );
 }

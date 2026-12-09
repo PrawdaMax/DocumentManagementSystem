@@ -114,16 +114,8 @@ public class DocumentServiceImpl implements DocumentService {
     public DocumentDto update(Long id, DocumentUpdateDto updateDto) {
         log.info("Updating document with id: {}", id);
         DocumentEntity document = findDocument(id);
-        ensureEditable(document);
+        ensureNotArchived(document);
         document.setTitle(updateDto.getTitle());
-        if (updateDto.getSummary() != null) {
-            document.setSummary(updateDto.getSummary());
-            document.setSummaryError(null);
-        }
-        if (updateDto.getContent() != null) {
-            document.setContent(updateDto.getContent());
-            document.setOcrError(null);
-        }
         DocumentEntity saved = documentRepository.save(document);
         if (saved.getContent() != null) {
             sendIndexMessage(saved);
@@ -218,7 +210,7 @@ public class DocumentServiceImpl implements DocumentService {
     public DocumentDto retrySummary(Long id) {
         log.info("Restarting summary for document with id: {}", id);
         DocumentEntity document = findDocument(id);
-        ensureEditable(document);
+        ensureNotArchived(document);
         if (document.getOcrError() != null) {
             throw new DocumentNotReadyException("Text recognition for document " + id + " failed, there is no text to summarize");
         }
@@ -254,12 +246,9 @@ public class DocumentServiceImpl implements DocumentService {
                 .orElseThrow(() -> new ResourceNotFoundException("Document with id " + id + " not found"));
     }
 
-    private void ensureEditable(DocumentEntity document) {
+    private void ensureNotArchived(DocumentEntity document) {
         if (document.getStatus() == ARCHIVED) {
             throw new DocumentLockedException("Archived documents cannot be changed");
-        }
-        if (document.getStatus() == PROCESSING) {
-            throw new DocumentLockedException("Documents cannot be changed while they are being processed");
         }
     }
 
