@@ -8,7 +8,7 @@ import { StatusChange } from '../components/StatusChange';
 import { formatBytes, formatDate } from '../format';
 import { STATUS } from '../status';
 import { summaryState } from '../summary';
-import type { DocumentDto, DocumentHistoryDto, DocumentStatus } from '../types';
+import type { DocumentDto, DocumentHistoryDto, DocumentStatus, DocumentUpdateDto } from '../types';
 import { useAutoRefresh } from '../useAutoRefresh';
 
 const HEADING_STYLE = 'mb-2 text-xs font-bold text-slate-400 uppercase';
@@ -36,8 +36,8 @@ export function DocumentPage() {
     const processing = ocrPending || summary === 'pending';
     useAutoRefresh(loadDocument, processing ? 5000 : 10000);
 
-    async function updateDocumentTitle(title: string) {
-        setDoc(await api.updateDocument(id, { title }));
+    async function saveDocument(update: DocumentUpdateDto) {
+        setDoc(await api.updateDocument(id, update));
         setFormOpen(false);
     }
 
@@ -190,14 +190,14 @@ export function DocumentPage() {
                 </div>
                 )}
 
-            {doc && formOpen && <DocumentForm doc={doc} onSaveTitle={updateDocumentTitle} onCancel={() => setFormOpen(false)} />}
+            {doc && formOpen && <DocumentForm doc={doc} onSave={saveDocument} onCancel={() => setFormOpen(false)} />}
         </div>
     );
 }
 
 function lockHint(status: DocumentStatus) {
-    if (!STATUS[status].canEdit) return 'Archived documents are read-only.';
     if (status === 'PROCESSING') return 'Text recognition and summary are running, then the status changes to In Review.';
+    if (!STATUS[status].canEdit) return 'Archived documents are read-only.';
     if (!STATUS[status].canDelete) return 'Only received or rejected documents can be deleted.';
     return null;
 }

@@ -20,6 +20,12 @@ export interface DocumentDto {
     summaryError?: string | null;
 }
 
+export interface DocumentUpdateDto {
+    title: string;
+    summary?: string | null;
+    content?: string | null;
+}
+
 export interface DocumentHistoryDto {
     id: number;
     status: DocumentStatus;
@@ -60,8 +66,8 @@ export function getHistory(id: string) {
     return request<DocumentHistoryDto[]>(`/${id}/history`);
 }
 
-export function updateDocument(id: number, title: string) {
-    return request<DocumentDto>(`/${id}`, 'PUT', { title });
+export function updateDocument(id: number, update: DocumentUpdateDto) {
+    return request<DocumentDto>(`/${id}`, 'PUT', update);
 }
 
 export function changeStatus(id: number, status: DocumentStatus, comment: string | null) {
