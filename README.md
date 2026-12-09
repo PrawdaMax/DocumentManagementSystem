@@ -3,13 +3,17 @@
 Semesterprojekt für SWEN3: ein Dokumentenmanagementsystem zum Archivieren von Dokumenten,
 mit OCR, KI-generierten Zusammenfassungen und Volltextsuche.
 
-**Stand Sprint 5:** Upload von PDFs über die Web-UI, die Smartphone-App oder die REST-API und Dokumentstatus
+**Stand Sprint 6:** Upload von PDFs über die Web-UI, die Smartphone-App oder die REST-API und Dokumentstatus
 mit Verlauf (zusätzlicher Use Case). Die PDFs liegen in RustFS. Nach jedem Upload liest der OCR-Worker den Text
 aus dem PDF (Tesseract), der REST-Server speichert ihn, und der Indexing-Worker schreibt ihn nach Elasticsearch.
 Danach erzeugt der GenAI-Worker mit Google Gemini eine Zusammenfassung, die der REST-Server in der Datenbank
 speichert. Die Web-UI zeigt Text und Zusammenfassung an und sucht über den REST-Server im Volltext.
+Ein Integrationstest prüft diesen ganzen Ablauf automatisch gegen den laufenden Stack. Neu ist außerdem die
+Batch-Anwendung: Sie liest jede Nacht um 01:00 die Access-Logs externer Systeme (XML) aus einem Eingangsordner und
+speichert die Zugriffszahlen pro Dokument in PostgreSQL.
 
 Smartphone-App: siehe [`paperless-mobile/README.md`](paperless-mobile/README.md).
+Batch-Anwendung: siehe [`paperless-batch/README.md`](paperless-batch/README.md).
 
 - Repository: https://github.com/PrawdaMax/DocumentManagementSystem
 - Kanban-Board: https://github.com/users/PrawdaMax/projects/1
@@ -38,6 +42,12 @@ flowchart LR
     genai --> genaiResultQueue[["genai-result-queue"]]
     genaiResultQueue --> rest
     kibana["kibana"] --> es
+    it([Integrationstest<br/>docker compose run]) -->|HTTP /api| frontend
+    ext([Externe Systeme]) -->|access-log-*.xml| folder[/"batch-data/input"/]
+    folder --> batch["batch<br/>Spring Boot, täglich 01:00"]
+    batch -->|Tabelle document_access| db
+    batch -->|verarbeitet| archive[/"batch-data/archive"/]
+    batch -->|ungültig| error[/"batch-data/error"/]
 ```
 
 | Ordner                       | Inhalt                                                                         |
@@ -48,8 +58,10 @@ flowchart LR
 | `paperless-indexing-worker/` | Indexing-Worker (Python 3.14, pika, elasticsearch)                             |
 | `paperless-genai-worker/`    | GenAI-Worker (Python 3.14, pika, google-genai)                                 |
 | `paperless-mobile/`          | Smartphone-App (React Native, Expo, läuft in Expo Go)                          |
+| `paperless-batch/`           | Batch-Anwendung für Access-Logs (Java 25, Spring Boot 4, JPA, Jackson XML)     |
+| `batch-data/`                | Ordner der Batch-Anwendung: `input/`, `archive/`, `error/` (Inhalt nicht im Git) |
 
-Die Worker teilen keinen Code mit dem REST-Server und auch nicht untereinander.
+Die Worker und die Batch-Anwendung teilen keinen Code mit dem REST-Server und auch nicht untereinander.
 
 Der REST-Server hat sechs Schichten, jede ist ein Package: `presentation` (Controller, Listener, Fehlerbehandlung),
 `business` (Services, DTOs, Mapper, Validierung, Exceptions), `persistence` (Entities, Repositories),
@@ -97,11 +109,126 @@ Der GenAI-Worker loggt `GEMINI_API_KEY is not set`, und jedes Dokument bekommt s
 Fehler „Gemini error 400: API key not valid…“. Nach dem Eintragen des Keys reicht `docker compose up -d genai-worker`
 und „Retry summary“ bzw. `POST /api/documents/{id}/summary`.
 
+## Sprint 6 prüfen (HOWTO)
+
+### Integrationstest
+
+Voraussetzung ist nur Docker (Docker Desktop mit mindestens 6 GB RAM, besser 8 GB, wegen Elasticsearch). Ein
+lokales JDK ist nicht nötig.
+
+```bash
+docker compose up -d --build
+docker compose run --rm integration-test
+```
+
+Der zweite Befehl startet einen JDK-Container im Compose-Netz, baut den REST-Server mit Maven, führt die 91
+Unit-Tests und danach den Integrationstest `DocumentWorkflowIT` aus. Erwartet: `Tests run: 1, Failures: 0` für
+`DocumentWorkflowIT`, `BUILD SUCCESS` und Exit-Code 0. Der erste Lauf dauert etwa eine Minute (Maven lädt die
+Abhängigkeiten in das Volume `maven-cache`), danach nur noch Sekunden.
+
+Der Test spricht von außen über nginx mit der REST-API, also auf demselben Weg wie die Web-UI, und prüft das Epic
+„Dokument hochladen und prüfen“ in einem Durchlauf:
+
+1. `HelloWorld.pdf` hochladen → Status `PROCESSING`
+2. warten, bis OCR, Indexierung und Zusammenfassung fertig sind → Status `IN_REVIEW`, der OCR-Text enthält
+   „Hello World“, `summary` oder `summaryError` ist gefüllt
+3. Suche nach „Hello“ findet das Dokument
+4. Titel ändern
+5. mit Begründung ablehnen → der Verlauf enthält „Document uploaded“, „OCR completed“ und die Begründung
+6. löschen → `GET` antwortet mit `404`
+
+Der Test braucht **keinen Gemini-Key**: Ohne Key speichert der Server den Fehler als `summaryError`, das Dokument
+geht trotzdem auf `IN_REVIEW`. Mit Key entsteht eine echte Zusammenfassung. Der Test wartet mit Awaitility
+höchstens 5 Minuten pro Schritt (ohne Key dauert der ganze Ablauf wenige Sekunden) und löscht sein Dokument am
+Ende, er kann also beliebig oft laufen. `docker compose up` startet den Service `integration-test` nicht (Profil `test`).
+
+Alternativ mit lokalem JDK 25 gegen den laufenden Stack (`http://localhost`):
+
+```bash
+cd paperless-rest
+./mvnw verify -Pintegration-test
+./mvnw verify -Pintegration-test -Dit.baseUrl=http://anderer-server
+```
+
+Ohne `-Pintegration-test` läuft `./mvnw verify` wie bisher nur mit den Unit-Tests.
+
+Unter Linux legt der Container `paperless-rest/target` als `root` an. Vor einem lokalen Build dann
+`sudo rm -rf paperless-rest/target`.
+
+### Batch-Anwendung
+
+Die Batch-Anwendung läuft im Container `batch` (startet mit `docker compose up`). Sie importiert jeden Tag um
+01:00 (Wiener Zeit) und zusätzlich einmal beim Start. Zum Vorführen die Beispieldateien in den Eingangsordner
+kopieren und den Container neu starten:
+
+```bash
+cp paperless-batch/samples/access-log-*.xml batch-data/input/
+docker compose restart batch
+docker compose logs batch
+```
+
+Windows (PowerShell): `Copy-Item paperless-batch\samples\access-log-*.xml batch-data\input\`
+
+Erwartet im Log: `Found 3 access log file(s)`, zweimal `Imported … access entries` und ein ERROR
+`Could not import access-log-invalid.xml …` (dieser Datei fehlt `date`). Danach liegen die zwei gültigen Dateien
+mit Zeitstempel in `batch-data/archive/`, die ungültige in `batch-data/error/`. Wird dieselbe Datei noch einmal
+importiert, lehnt die Datenbank sie ab (`duplicate key`) und sie landet ebenfalls in `error/`.
+
+Die Daten in PostgreSQL:
+
+```bash
+docker compose exec db psql -U paperless -d paperless -c \
+  "select document_id, access_date, source_system, access_count, file_name from document_access order by access_date, document_id"
+docker compose exec db psql -U paperless -d paperless -c \
+  "select document_id, sum(access_count) as total from document_access group by document_id order by total desc"
+```
+
+```
+ document_id | access_date |  source_system  | access_count |         file_name
+-------------+-------------+-----------------+--------------+---------------------------
+           1 | 2026-12-01  | intranet        |           12 | access-log-2026-12-01.xml
+           2 | 2026-12-01  | intranet        |            3 | access-log-2026-12-01.xml
+           3 | 2026-12-01  | intranet        |            7 | access-log-2026-12-01.xml
+           1 | 2026-12-02  | customer-portal |            4 | access-log-2026-12-02.xml
+           3 | 2026-12-02  | customer-portal |            1 | access-log-2026-12-02.xml
+
+ document_id | total
+-------------+-------
+           1 |    16
+           3 |     8
+           2 |     3
+```
+
+XML-Format (formal festgelegt in `paperless-batch/src/main/resources/access-log.xsd`):
+
+```xml
+<?xml version="1.0" encoding="UTF-8"?>
+<accessLog source="intranet" date="2026-12-01">
+    <access documentId="1" count="12"/>
+    <access documentId="2" count="3"/>
+</accessLog>
+```
+
+| Element / Attribut   | Pflicht | Regel                                                                  |
+|----------------------|---------|------------------------------------------------------------------------|
+| `accessLog/@source`  | ja      | Name des externen Systems, 1–100 Zeichen                               |
+| `accessLog/@date`    | ja      | Tag der Zugriffe, `YYYY-MM-DD`                                         |
+| `access`             | 0..n    | ein Eintrag pro Dokument, jede `documentId` höchstens einmal pro Datei |
+| `access/@documentId` | ja      | ganze Zahl > 0                                                         |
+| `access/@count`      | ja      | Anzahl der Zugriffe, ganze Zahl > 0                                    |
+
+Zeitplan und Dateinamensmuster sind über die `.env` konfigurierbar (`BATCH_CRON`, Default `0 0 1 * * *`;
+`BATCH_FILE_PATTERN`, Default `access-log-*.xml`). Zum Vorführen z. B. alle 20 Sekunden:
+`BATCH_CRON="*/20 * * * * *" docker compose up -d batch` (Spring-Cron hat 6 Felder, das erste sind Sekunden).
+Details zu Konfiguration, Ablauf und Fehlerstrategie in [`paperless-batch/README.md`](paperless-batch/README.md).
+
 ## Tests und CI
 
-**Teststrategie:**
+**Teststrategie** (Testpyramide, von unten nach oben):
 
 - **REST-Server:** Unit-Tests pro Schicht (JUnit 5, Mockito, MockMvc), die Mapper werden direkt getestet.
+- **Batch-Anwendung:** Unit-Tests für Parser (XSD-Prüfung, XXE-Schutz) und Import-Service (Datenbank gemockt,
+  echte Dateien in einem temporären Ordner).
 - **Worker:** Unit-Tests mit pytest. RabbitMQ, RustFS, Elasticsearch und Gemini werden gemockt, getestet werden die
   Verarbeitung einer Nachricht, die gesendete Antwort und das Verwerfen fehlerhafter Nachrichten. Die Tests des
   GenAI-Workers brauchen keinen API-Key.
@@ -109,15 +236,25 @@ und „Retry summary“ bzw. `POST /api/documents/{id}/summary`.
   Poppler und Tesseract ohne Mocks darüber laufen. Lokal wird er übersprungen, wenn die Programme fehlen,
   in der CI läuft er immer.
 - **Web-UI:** hat kaum eigene Logik und wird über Linter und Typprüfung abgesichert.
+- **Integrationstest mit echter Datenbank** (`AccessLogImportIntegrationTest`): startet mit Testcontainers
+  PostgreSQL und die ganze Batch-Anwendung und importiert die echte Beispieldatei. Ohne Docker wird er übersprungen.
+- **End-to-End-Integrationstest** (`DocumentWorkflowIT`): prüft das ganze Epic „Dokument hochladen und prüfen“
+  gegen den laufenden Stack, ohne Mocks (siehe [Sprint 6 prüfen](#integrationstest)). Er heißt `*IT` und läuft mit
+  Failsafe nur im Maven-Profil `integration-test`, damit der normale Build keinen laufenden Stack braucht.
 
-Gemockt wird nur an den Systemgrenzen, die Unit-Tests brauchen also keine laufenden Dienste. Das Zusammenspiel
-aller Services prüfen wir von Hand, automatisierte Integrationstests folgen in Sprint 6.
+In den Unit-Tests wird nur an den Systemgrenzen gemockt, sie brauchen also keine laufenden Dienste. Das
+Zusammenspiel der Services prüfen die Integrationstests.
 
-**Testabdeckung:** JaCoCo misst die Abdeckung des REST-Servers bei `./mvnw verify`, der Bericht liegt unter
-`paperless-rest/target/site/jacoco/index.html`. Stand Sprint 5: 91 Tests, 86 % der Zeilen und 85 % der Branches.
+**Testabdeckung:** JaCoCo misst die Abdeckung bei `./mvnw verify`, die Berichte liegen unter
+`paperless-rest/target/site/jacoco/index.html` bzw. `paperless-batch/target/site/jacoco/index.html`.
+Stand Sprint 6: REST-Server 91 Tests, 86 % der Zeilen und 85 % der Branches; Batch-Anwendung 12 Unit-Tests und
+1 Integrationstest.
 
-**CI:** GitHub Actions (`.github/workflows/ci.yml`) führt bei jedem Push fünf Jobs aus: REST-Server, OCR-Worker
-(installiert dafür `tesseract-ocr`, `tesseract-ocr-deu` und `poppler-utils`), Indexing-Worker, GenAI-Worker und Web-UI.
+**CI:** GitHub Actions (`.github/workflows/ci.yml`) führt bei jedem Push sieben Jobs aus: REST-Server,
+Batch-Anwendung, OCR-Worker (installiert dafür `tesseract-ocr`, `tesseract-ocr-deu` und `poppler-utils`),
+Indexing-Worker, GenAI-Worker, Web-UI und den Integrationstest. Der letzte baut den ganzen Stack
+(`docker compose up -d --build --wait`), führt `docker compose run --rm integration-test` aus und zeigt bei einem
+Fehler die Logs aller Container.
 
 ## REST-API
 
@@ -285,12 +422,40 @@ Stacktrace und im REST-Server als WARN.
   (während der Verarbeitung öfter) und sofort, wenn der Tab bzw. die App wieder in den Vordergrund kommt. So sieht
   man auch Änderungen aus einem anderen Browser oder vom Handy. Push vom Server (z. B. Server-Sent Events) wäre
   sofort, braucht aber mehr Code im REST-Server, in nginx und in beiden Clients.
+- **Integrationstest im Compose-Profil:** Der Test läuft in einem JDK-Container im Compose-Netz und spricht über
+  nginx mit dem Server, genau wie die Web-UI. Der Lektor und die CI brauchen dafür nur Docker und denselben Befehl.
+  Er wartet mit Awaitility auf jeden Zustand statt mit `Thread.sleep`: so schnell wie das System und trotzdem
+  robust, wenn der Stack noch startet. Er nutzt die DTOs des REST-Servers und braucht keine neuen Abhängigkeiten.
+- **Batch als eigene Anwendung:** Die Aufgabe verlangt eine zusätzliche Anwendung. Sie hat einen eigenen
+  Lebenszyklus (läuft nachts), eigene Abhängigkeiten und eine eigene Tabelle `document_access` ohne Fremdschlüssel
+  auf `documents`. Ein Fehler im Batch stört die REST-API nicht, und externe Systeme dürfen auch Dokumente melden,
+  die inzwischen gelöscht sind. Technik wie im REST-Server (Spring Boot, JPA), damit das Team sie schon kennt.
+- **XSD und Jackson XML:** Das Schema legt das Format formal fest und prüft jede Datei (auch doppelte
+  Dokument-IDs), Jackson macht aus dem geprüften XML Java-Records. Externe DTDs und Schemas sind abgeschaltet
+  (Schutz vor XXE).
+
+## Stabilität
+
+| Muster                                            | Wo                                                                                                    |
+|---------------------------------------------------|-------------------------------------------------------------------------------------------------------|
+| Schichtspezifische Exceptions, zentral übersetzt  | `StorageException`, `SearchException`, `MessagePublishException`, Business-Exceptions → `GlobalExceptionHandler` |
+| Timeouts statt Hängen                             | RabbitMQ 5 s, Elasticsearch 5 s, RustFS 5 s (`StorageConfig`) → schnelles `503`                       |
+| Retry mit Backoff                                 | Gemini-SDK (3 Versuche bei 408/429/5xx); Batch: Datei bleibt bei DB-Ausfall liegen → nächster Lauf    |
+| Kompensation                                      | Upload: PDF wird wieder gelöscht, wenn DB oder RabbitMQ scheitern                                     |
+| Fehler als Ergebnis statt Verwerfen               | GenAI-Worker schickt `error`, Dokument geht trotzdem auf `IN_REVIEW`, „Retry summary“                 |
+| Poison Messages verwerfen                         | Worker: `nack` ohne Requeue; REST: `default-requeue-rejected=false`                                   |
+| Quarantäne                                        | Batch: ungültige oder doppelte Dateien nach `batch-data/error/`                                       |
+| Idempotenz                                        | Elasticsearch-ID = Dokument-ID; Batch: Unique-Constraint (Dokument, Tag, System)                      |
+| Selbstheilung                                     | `restart: unless-stopped`, Healthchecks, `depends_on: condition`, Worker verbinden sich neu           |
 
 ## Bekannte Grenzen
 
 - **Verlorene Aufträge bei Ausfällen:** Ist RustFS oder Elasticsearch gerade nicht erreichbar, verwirft der
   Worker die Nachricht. Es gibt noch keine Dead-Letter-Queue und keine Wiederholung, das Dokument bleibt dann
-  ohne Text bzw. ohne Suchindex. Eine Titeländerung indexiert es erneut.
+  ohne Text bzw. ohne Suchindex. Eine Titeländerung indexiert es erneut. Eine Dead-Letter-Queue haben wir bewusst
+  nicht eingebaut: Die Queues werden vom REST-Server und von den Workern deklariert, neue Queue-Argumente müssten
+  überall gleich sein, und RabbitMQ lehnt geänderte Argumente bestehender Queues ab (`PRECONDITION_FAILED`). Jeder
+  müsste also seine RabbitMQ-Daten löschen, für einen Fall, der im Normalbetrieb nicht auftritt.
 - **Lange OCR blockiert den Worker:** Der OCR-Worker bearbeitet einen Auftrag nach dem anderen (`prefetch_count=1`).
   Der RabbitMQ-Heartbeat ist auf 10 Minuten gestellt, damit große PDFs die Verbindung nicht abreißen lassen.
 - **OCR-Qualität:** Tesseract liest gedruckten Text in Deutsch und Englisch gut, Handschrift, schiefe Scans und
@@ -314,3 +479,9 @@ Stacktrace und im REST-Server als WARN.
 - Pull Requests und CI früh nutzen, statt lokal zu mergen.
 - Externe APIs können jederzeit ausfallen: Gemini hat beim Testen mehrfach mit 503 („high demand“) geantwortet.
   Fehler zu speichern und neu anstoßen zu können war wichtiger als der Erfolgsfall.
+- Integrationstests früher schreiben: Der Test prüft in Sekunden, was wir vorher in jedem Sprint von Hand
+  durchgeklickt haben.
+- Asynchrone Abläufe abwarten statt schlafen: Mit Awaitility ist der Test schnell und trotzdem stabil, ein festes
+  `sleep` wäre entweder zu kurz oder unnötig lang.
+- Gemeinsame Dateien an verschiedenen Stellen ändern: Weil jeder seine Teile von `docker-compose.yml` und `ci.yml`
+  an einer anderen Stelle eingefügt hat, gab es beim Merge keine Konflikte.
