@@ -247,7 +247,7 @@ Zusammenspiel der Services prüfen die Integrationstests.
 
 **Testabdeckung:** JaCoCo misst die Abdeckung bei `./mvnw verify`, die Berichte liegen unter
 `paperless-rest/target/site/jacoco/index.html` bzw. `paperless-batch/target/site/jacoco/index.html`.
-Stand Sprint 6: REST-Server 91 Tests, 86 % der Zeilen und 85 % der Branches; Batch-Anwendung 12 Unit-Tests und
+Stand Sprint 6: REST-Server 95 Tests, 87 % der Zeilen und 86 % der Branches; Batch-Anwendung 12 Unit-Tests und
 1 Integrationstest.
 
 **CI:** GitHub Actions (`.github/workflows/ci.yml`) führt bei jedem Push sieben Jobs aus: REST-Server,
@@ -271,10 +271,11 @@ Fehler die Logs aller Container.
 | GET     | `/api/documents/{id}/history`          | Statusverlauf, neuester Eintrag zuerst   | 200, 404           |
 | POST    | `/api/documents/{id}/summary`          | Zusammenfassung neu erzeugen (z. B. nach einem Fehler) | 202, 404, 409, 503 |
 
-Ein Dokument enthält das Feld `content` mit dem OCR-Text. Es ist `null`, solange die OCR noch läuft.
+Ein Dokument enthält das Feld `content` mit dem OCR-Text. Es ist `null`, solange die OCR noch läuft oder wenn sie
+gescheitert ist. Im zweiten Fall steht der Grund in `ocrError`.
 Dazu kommen `summary` (die Zusammenfassung) und `summaryError` (der Grund, falls sie fehlgeschlagen ist). Sind
 beide `null`, wird die Zusammenfassung noch erzeugt. `POST /{id}/summary` antwortet mit `409`, solange die OCR
-nicht fertig ist.
+nicht fertig ist oder wenn sie gescheitert ist.
 
 ### Prüf-Workflow (zusätzlicher Use Case)
 
@@ -283,8 +284,8 @@ Mensch das Dokument und gibt es frei oder lehnt es ab. Freigegebene Dokumente we
 schreibgeschützt. Der Verlauf zeigt jeden Schritt mit Zeitpunkt, Kommentar und Namen.
 
 - **Automatisch bis zur Prüfung:** Nach dem Upload steht ein Dokument auf `PROCESSING` (Uhr-Symbol), solange OCR
-  und Zusammenfassung laufen. Ist die Zusammenfassung fertig oder fehlgeschlagen, oder wurde kein Text gefunden,
-  setzt der Server es auf `IN_REVIEW`. Während der Verarbeitung ist nur `REJECTED` möglich, z. B. wenn ein Auftrag
+  und Zusammenfassung laufen. Ist die Zusammenfassung fertig oder fehlgeschlagen, wurde kein Text gefunden oder ist
+  die OCR gescheitert, setzt der Server es auf `IN_REVIEW`. Während der Verarbeitung ist nur `REJECTED` möglich, z. B. wenn ein Auftrag
   hängen bleibt.
 - **Ablehnen nur mit Begründung:** `REJECTED` braucht einen Kommentar, sonst antwortet der Server mit `409`.
 - **Archiviert ist schreibgeschützt:** Bei `ARCHIVED` lehnt der Server Titeländerung und neue Zusammenfassung mit
@@ -314,7 +315,7 @@ Queues. Die PDFs liegen in RustFS im Bucket `documents`.
 | Queue              | Von → An                 | Nachricht                                                                                     |
 |--------------------|--------------------------|-----------------------------------------------------------------------------------------------|
 | `ocr-queue`        | REST → OCR-Worker        | `{"documentId": 1, "fileName": "rechnung.pdf", "objectKey": "3f2c9a1e-….pdf"}`                 |
-| `ocr-result-queue` | OCR-Worker → REST        | `{"documentId": 1, "content": "Erkannter Text ..."}`                                          |
+| `ocr-result-queue` | OCR-Worker → REST        | `{"documentId": 1, "content": "Erkannter Text ...", "error": null}` bzw. `{"documentId": 1, "content": null, "error": "PDFPageCountError: Unable to get page count"}` |
 | `index-queue`      | REST → Indexing-Worker   | `{"documentId": 1, "title": "Rechnung", "content": "Erkannter Text ..."}`                     |
 | `genai-queue`      | REST → GenAI-Worker      | `{"documentId": 1, "content": "Erkannter Text ..."}`                                          |
 | `genai-result-queue` | GenAI-Worker → REST    | `{"documentId": 1, "summary": "Kurze Zusammenfassung ...", "error": null}` bzw. `{"documentId": 1, "summary": null, "error": "Gemini error 429: Quota exceeded"}` |
@@ -328,11 +329,16 @@ Ablauf beim Upload:
    `ocr-queue`. Ist RabbitMQ nicht erreichbar, wird das Speichern zurückgerollt, das PDF wieder gelöscht, und der
    Client bekommt `503`.
 3. Der OCR-Worker lädt das PDF aus RustFS, wandelt jede Seite mit Poppler in ein Bild (300 dpi) und liest den
-   Text mit Tesseract (Deutsch und Englisch). Das Ergebnis schickt er in die `ocr-result-queue`.
+   Text mit Tesseract (Deutsch und Englisch). Das Ergebnis schickt er **immer** in die `ocr-result-queue`: den Text
+   oder den Fehler (z. B. kaputtes oder verschlüsseltes PDF, PDF nicht in RustFS). Kurze Ausfälle von RustFS
+   überbrückt der MinIO-Client selbst (bis zu 5 Versuche mit Backoff).
 4. Der REST-Server speichert den Text im Feld `content`, schreibt „OCR completed“ in den Verlauf und schickt das
-   Dokument in die `index-queue`. Nach einer Titeländerung schickt er es erneut.
+   Dokument in die `index-queue`. Nach einer Titeländerung schickt er es erneut. Bei einem Fehler speichert er ihn in
+   `ocrError`, schreibt „OCR failed“ in den Verlauf und setzt den Status auf `IN_REVIEW`. Dann wird nichts indexiert
+   und nichts zusammengefasst, der Prüfer sieht den Grund und kann das Dokument ablehnen und löschen.
 5. Der Indexing-Worker schreibt es in den Elasticsearch-Index `documents`, die Dokument-ID ist auch die
-   Elasticsearch-ID.
+   Elasticsearch-ID. Ist Elasticsearch nicht erreichbar (Verbindungsfehler, Timeout), versucht er es nach 2, 4, 8
+   und 16 Sekunden erneut, also gut 30 Sekunden lang.
 6. Die Suche der Web-UI fragt den REST-Server. Er holt die passenden IDs aus Elasticsearch und die Dokumente
    aus PostgreSQL.
 7. Zusammen mit Schritt 4 schickt der REST-Server den Text in die `genai-queue`. Ist der Text leer, schickt er
@@ -343,10 +349,11 @@ Ablauf beim Upload:
 9. Der REST-Server speichert `summary` bzw. `summaryError`, setzt den Status von `PROCESSING` auf `IN_REVIEW` und
    schreibt „Summary generated“ bzw. „Summary failed“ in den Verlauf.
 
-Die Worker bestätigen eine verarbeitete Nachricht mit `ack`. Schlägt die Verarbeitung fehl (ungültiges JSON,
-fehlendes Feld, PDF nicht in RustFS, Elasticsearch-Fehler), loggen sie den Fehler als ERROR und verwerfen die
-Nachricht (`nack` ohne Requeue). Fehler der Gemini-API verwirft der GenAI-Worker nicht, sondern schickt sie als
-Ergebnis zurück (siehe Design-Entscheidungen). Verlieren die Worker die Verbindung zu RabbitMQ, startet Docker sie neu.
+Die Worker bestätigen eine verarbeitete Nachricht mit `ack`. Ist die Nachricht selbst kaputt (ungültiges JSON,
+fehlendes Feld), loggen sie den Fehler als ERROR und verwerfen sie (`nack` ohne Requeue). Fehler bei OCR und
+Gemini verwerfen OCR- und GenAI-Worker nicht, sondern schicken sie als Ergebnis zurück (siehe
+Design-Entscheidungen). Der Indexing-Worker verwirft eine Nachricht erst, wenn Elasticsearch auch nach allen
+Wiederholungen nicht erreichbar ist oder einen anderen Fehler meldet. Verlieren die Worker die Verbindung zu RabbitMQ, startet Docker sie neu.
 
 ## Validierung, Fehlerbehandlung und Logging
 
@@ -410,10 +417,15 @@ Stacktrace und im REST-Server als WARN.
   und die Suche ist Teil der REST-API, als eigener `DocumentSearchService` neben dem `DocumentService`.
   Elasticsearch liefert nur die IDs in der Reihenfolge der Relevanz, die Daten kommen aus PostgreSQL. Gelöschte
   Dokumente fallen so heraus, auch wenn sie noch im Index stehen.
-- **Gemini-Fehler als Ergebnis statt `nack`:** Ein falscher Key, ein erschöpftes Kontingent oder ein Ausfall von
-  Gemini ist kein Fehler der Nachricht. Würde der Worker sie verwerfen, bliebe das Dokument für immer „in Arbeit“.
-  So sieht der Benutzer den Grund und kann die Zusammenfassung mit `POST /{id}/summary` neu anstoßen. Nur kaputte
-  Nachrichten (kein JSON, Feld fehlt) werden wie bei den anderen Workern verworfen.
+- **Gemini- und OCR-Fehler als Ergebnis statt `nack`:** Ein falscher Key, ein erschöpftes Kontingent oder ein
+  Ausfall von Gemini ist kein Fehler der Nachricht, ein kaputtes PDF auch nicht. Der REST-Server wartet auf beide
+  Ergebnisse. Würde der Worker die Nachricht verwerfen, bliebe das Dokument für immer auf `PROCESSING`. So sieht der
+  Benutzer den Grund und kann die Zusammenfassung mit `POST /{id}/summary` neu anstoßen bzw. das Dokument ablehnen.
+  Nur kaputte Nachrichten (kein JSON, Feld fehlt) werden verworfen.
+- **Retry beim Indexieren:** Auf das Indexieren wartet niemand. Scheitert es, fällt das nur dadurch auf, dass die
+  Suche das Dokument nicht findet. Deshalb wiederholt der Indexing-Worker es bei Verbindungsfehlern und Timeouts
+  selbst (Backoff 2, 4, 8, 16 s), statt die Nachricht sofort zu verwerfen. Den RabbitMQ-Heartbeat haben wir dafür wie
+  bei den anderen Workern auf 10 Minuten gestellt.
 - **Retry im SDK:** Das offizielle SDK `google-genai` wiederholt Anfragen bei 408, 429, 5xx und Netzwerkfehlern
   selbst (3 Versuche mit exponentiellem Backoff, 60 s Timeout pro Versuch). Eigener Retry-Code ist nicht nötig.
 - **Modell konfigurierbar:** Das Modell steht in `GEMINI_MODEL` (Default `gemini-3.8-flash`). Wird es abgekündigt,
@@ -440,9 +452,9 @@ Stacktrace und im REST-Server als WARN.
 |---------------------------------------------------|-------------------------------------------------------------------------------------------------------|
 | Schichtspezifische Exceptions, zentral übersetzt  | `StorageException`, `SearchException`, `MessagePublishException`, Business-Exceptions → `GlobalExceptionHandler` |
 | Timeouts statt Hängen                             | RabbitMQ 5 s, Elasticsearch 5 s, RustFS 5 s (`StorageConfig`) → schnelles `503`                       |
-| Retry mit Backoff                                 | Gemini-SDK (3 Versuche bei 408/429/5xx); Batch: Datei bleibt bei DB-Ausfall liegen → nächster Lauf    |
+| Retry mit Backoff                                 | Gemini-SDK (3 Versuche bei 408/429/5xx); MinIO-Client im OCR-Worker; Indexing-Worker (2/4/8/16 s); Batch: Datei bleibt bei DB-Ausfall liegen → nächster Lauf |
 | Kompensation                                      | Upload: PDF wird wieder gelöscht, wenn DB oder RabbitMQ scheitern                                     |
-| Fehler als Ergebnis statt Verwerfen               | GenAI-Worker schickt `error`, Dokument geht trotzdem auf `IN_REVIEW`, „Retry summary“                 |
+| Fehler als Ergebnis statt Verwerfen               | OCR- und GenAI-Worker schicken `error`, Dokument geht trotzdem auf `IN_REVIEW`, „Retry summary“        |
 | Poison Messages verwerfen                         | Worker: `nack` ohne Requeue; REST: `default-requeue-rejected=false`                                   |
 | Quarantäne                                        | Batch: ungültige oder doppelte Dateien nach `batch-data/error/`                                       |
 | Idempotenz                                        | Elasticsearch-ID = Dokument-ID; Batch: Unique-Constraint (Dokument, Tag, System)                      |
@@ -450,11 +462,12 @@ Stacktrace und im REST-Server als WARN.
 
 ## Bekannte Grenzen
 
-- **Verlorene Aufträge bei Ausfällen:** Ist RustFS oder Elasticsearch gerade nicht erreichbar, verwirft der
-  Worker die Nachricht. Es gibt noch keine Dead-Letter-Queue und keine Wiederholung, das Dokument bleibt dann
-  ohne Text bzw. ohne Suchindex. Eine Titeländerung indexiert es erneut. Eine Dead-Letter-Queue haben wir bewusst
-  nicht eingebaut: Die Queues werden vom REST-Server und von den Workern deklariert, neue Queue-Argumente müssten
-  überall gleich sein, und RabbitMQ lehnt geänderte Argumente bestehender Queues ab (`PRECONDITION_FAILED`). Jeder
+- **Längere Ausfälle:** Ist RustFS länger nicht erreichbar, meldet der OCR-Worker das als Fehler, und das Dokument
+  geht ohne Text auf `IN_REVIEW`. Eine erneute OCR gibt es nicht, das PDF muss neu hochgeladen werden. Ist
+  Elasticsearch länger als etwa 30 Sekunden weg, verwirft der Indexing-Worker die Nachricht, und das Dokument fehlt
+  in der Suche, ohne dass die UI das anzeigt. Eine Titeländerung indexiert es erneut.
+  Eine Dead-Letter-Queue haben wir bewusst nicht eingebaut: Die Queues werden vom REST-Server und von den Workern
+  deklariert, neue Queue-Argumente müssten überall gleich sein, und RabbitMQ lehnt geänderte Argumente bestehender Queues ab (`PRECONDITION_FAILED`). Jeder
   müsste also seine RabbitMQ-Daten löschen, für einen Fall, der im Normalbetrieb nicht auftritt.
 - **Lange OCR blockiert den Worker:** Der OCR-Worker bearbeitet einen Auftrag nach dem anderen (`prefetch_count=1`).
   Der RabbitMQ-Heartbeat ist auf 10 Minuten gestellt, damit große PDFs die Verbindung nicht abreißen lassen.

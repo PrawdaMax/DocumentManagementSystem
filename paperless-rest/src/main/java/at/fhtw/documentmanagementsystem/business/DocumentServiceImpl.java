@@ -160,14 +160,23 @@ public class DocumentServiceImpl implements DocumentService {
     }
 
     @Override
-    public void saveOcrResult(Long id, String content) {
+    public void saveOcrResult(Long id, String content, String error) {
         log.info("Saving OCR result for document with id: {}", id);
         DocumentEntity document = documentRepository.findById(id).orElse(null);
         if (document == null) {
             log.warn("Document with id {} no longer exists, OCR result is ignored", id);
             return;
         }
+        if (content == null) {
+            // Ohne Text gibt es nichts zu indexieren oder zusammenzufassen, das Dokument geht trotzdem zur Prüfung
+            log.warn("OCR for document with id {} failed: {}", id, error);
+            document.setOcrError(Objects.requireNonNullElse(error, "Text recognition failed"));
+            recordStatus(document, statusAfterProcessing(document), "OCR failed", null);
+            documentRepository.save(document);
+            return;
+        }
         document.setContent(content);
+        document.setOcrError(null);
         if (requestSummary(document)) {
             recordStatus(document, document.getStatus(), "OCR completed", null);
         } else {
@@ -202,6 +211,9 @@ public class DocumentServiceImpl implements DocumentService {
         log.info("Restarting summary for document with id: {}", id);
         DocumentEntity document = findDocument(id);
         ensureNotArchived(document);
+        if (document.getOcrError() != null) {
+            throw new DocumentNotReadyException("Text recognition for document " + id + " failed, there is no text to summarize");
+        }
         if (document.getContent() == null) {
             throw new DocumentNotReadyException("Text recognition for document " + id + " is not finished yet");
         }

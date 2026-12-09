@@ -15,6 +15,7 @@ export interface DocumentDto {
     uploadedAt: string;
     status: DocumentStatus;
     content?: string | null;
+    ocrError?: string | null;
     summary?: string | null;
     summaryError?: string | null;
 }
@@ -104,10 +105,10 @@ export function documentFileUrl(id: number) {
     return `${API_URL}/${id}/file`;
 }
 
-export type SummaryState = 'waiting-for-ocr' | 'pending' | 'done' | 'failed' | 'unavailable';
+export type SummaryState = 'waiting-for-ocr' | 'ocr-failed' | 'pending' | 'done' | 'failed' | 'unavailable';
 
 export function summaryState(doc: DocumentDto): SummaryState {
-    if (doc.content == null) return 'waiting-for-ocr';
+    if (doc.content == null) return doc.ocrError ? 'ocr-failed' : 'waiting-for-ocr';
     if (doc.summary) return 'done';
     if (doc.summaryError) return 'failed';
     if (doc.summary === null && doc.summaryError === null) return 'pending';

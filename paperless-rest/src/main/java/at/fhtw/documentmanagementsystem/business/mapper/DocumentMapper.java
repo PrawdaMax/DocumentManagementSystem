@@ -22,6 +22,7 @@ public interface DocumentMapper {
     @Mapping(target = "history", ignore = true)
     @Mapping(target = "objectKey", ignore = true)
     @Mapping(target = "content", ignore = true)
+    @Mapping(target = "ocrError", ignore = true)
     @Mapping(target = "summary", ignore = true)
     @Mapping(target = "summaryError", ignore = true)
     @Mapping(target = "title", expression = "java(uploadDto.titleOrFileName())")

@@ -268,7 +268,7 @@ class DocumentServiceImplTest {
         existing.setStatus(PROCESSING);
         when(documentRepository.findById(1L)).thenReturn(Optional.of(existing));
 
-        documentService.saveOcrResult(1L, "Hello World");
+        documentService.saveOcrResult(1L, "Hello World", null);
 
         verify(documentRepository).save(existing);
         assertThat(existing.getContent()).isEqualTo("Hello World");
@@ -285,7 +285,7 @@ class DocumentServiceImplTest {
         existing.setStatus(REJECTED);
         when(documentRepository.findById(1L)).thenReturn(Optional.of(existing));
 
-        documentService.saveOcrResult(1L, "Hello World");
+        documentService.saveOcrResult(1L, "Hello World", null);
 
         assertThat(existing.getStatus()).isEqualTo(REJECTED);
         assertThat(existing.getHistory()).extracting(DocumentHistoryEntity::getComment).containsExactly("OCR completed");
@@ -295,7 +295,7 @@ class DocumentServiceImplTest {
     void saveOcrResult_deletedDocument_savesNothingAndSendsNothing() {
         when(documentRepository.findById(99L)).thenReturn(Optional.empty());
 
-        documentService.saveOcrResult(99L, "Hello World");
+        documentService.saveOcrResult(99L, "Hello World", null);
 
         verify(documentRepository, never()).save(any());
         verifyNoInteractions(messagePublisher);
@@ -307,7 +307,7 @@ class DocumentServiceImplTest {
         existing.setStatus(PROCESSING);
         when(documentRepository.findById(1L)).thenReturn(Optional.of(existing));
 
-        documentService.saveOcrResult(1L, "  ");
+        documentService.saveOcrResult(1L, "  ", null);
 
         verify(documentRepository).save(existing);
         assertThat(existing.getSummaryError()).isEqualTo("No text was found, so there is nothing to summarize");
@@ -393,6 +393,48 @@ class DocumentServiceImplTest {
 
         assertThatThrownBy(() -> documentService.retrySummary(1L))
                 .isInstanceOf(DocumentLockedException.class);
+        verifyNoInteractions(messagePublisher);
+    }
+
+    @Test
+    void saveOcrResult_ocrFailed_storesErrorMovesToInReviewAndSendsNothing() {
+        DocumentEntity existing = document(1L, "Invoice");
+        existing.setStatus(PROCESSING);
+        when(documentRepository.findById(1L)).thenReturn(Optional.of(existing));
+
+        documentService.saveOcrResult(1L, null, "Unable to get page count");
+
+        verify(documentRepository).save(existing);
+        assertThat(existing.getContent()).isNull();
+        assertThat(existing.getOcrError()).isEqualTo("Unable to get page count");
+        assertThat(existing.getStatus()).isEqualTo(IN_REVIEW);
+        assertThat(existing.getHistory()).extracting(DocumentHistoryEntity::getComment).containsExactly("OCR failed");
+        verifyNoInteractions(messagePublisher);
+    }
+
+    @Test
+    void saveOcrResult_ocrFailedWithoutMessage_storesDefaultError() {
+        DocumentEntity existing = document(1L, "Invoice");
+        existing.setStatus(PROCESSING);
+        when(documentRepository.findById(1L)).thenReturn(Optional.of(existing));
+
+        documentService.saveOcrResult(1L, null, null);
+
+        assertThat(existing.getOcrError()).isEqualTo("Text recognition failed");
+        assertThat(existing.getStatus()).isEqualTo(IN_REVIEW);
+    }
+
+    @Test
+    void retrySummary_ocrFailed_throwsDocumentNotReadyException() {
+        DocumentEntity existing = document(1L, "Invoice");
+        existing.setOcrError("Unable to get page count");
+        when(documentRepository.findById(1L)).thenReturn(Optional.of(existing));
+
+        assertThatThrownBy(() -> documentService.retrySummary(1L))
+                .isInstanceOf(DocumentNotReadyException.class)
+                .hasMessageContaining("failed");
+
+        verify(documentRepository, never()).save(any());
         verifyNoInteractions(messagePublisher);
     }
 

@@ -27,6 +27,7 @@ class DocumentMapperTest {
                 .fileSize(1024L)
                 .uploadedAt(uploadedAt)
                 .content("Hello World")
+                .ocrError("OCR error")
                 .build();
 
         DocumentDto dto = documentMapper.mapToDto(entity);
@@ -38,6 +39,7 @@ class DocumentMapperTest {
         assertThat(dto.getFileSize()).isEqualTo(1024L);
         assertThat(dto.getUploadedAt()).isEqualTo(uploadedAt);
         assertThat(dto.getContent()).isEqualTo("Hello World");
+        assertThat(dto.getOcrError()).isEqualTo("OCR error");
     }
 
     @Test

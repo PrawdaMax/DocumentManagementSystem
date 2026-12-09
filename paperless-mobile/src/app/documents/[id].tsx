@@ -172,11 +172,18 @@ export default function DocumentScreen() {
                         {state === 'waiting-for-ocr' && (
                             <Text style={styles.italic}>The summary is created after text recognition.</Text>
                         )}
+                        {state === 'ocr-failed' && (
+                            <Text style={styles.italic}>No summary, because text recognition failed.</Text>
+                        )}
                     </Section>
                 )}
 
                 <Section title="Extracted Text">
-                    {doc.content == null ? (
+                    {doc.content == null && doc.ocrError ? (
+                        <View style={styles.summaryError}>
+                            <Text style={styles.summaryErrorText}>Text recognition failed: {doc.ocrError}</Text>
+                        </View>
+                    ) : doc.content == null ? (
                         <Text style={styles.italic}>
                             Text recognition is still running. This section updates automatically.
                         </Text>

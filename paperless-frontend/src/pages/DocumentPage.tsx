@@ -120,6 +120,9 @@ export function DocumentPage() {
                             {summary === 'waiting-for-ocr' && (
                                 <p className="text-sm text-slate-500 italic">The summary is created after text recognition.</p>
                             )}
+                            {summary === 'ocr-failed' && (
+                                <p className="text-sm text-slate-500 italic">No summary, because text recognition failed.</p>
+                            )}
                             {summary === 'pending' && (
                                 <p className="text-sm text-slate-500 italic">Summary is being generated…</p>
                             )}
@@ -148,6 +151,10 @@ export function DocumentPage() {
                         {ocrPending ? (
                             <p className="text-sm text-slate-500 italic">
                                 Text recognition is still running. This section updates automatically.
+                            </p>
+                        ) : summary === 'ocr-failed' ? (
+                            <p className="rounded-md bg-rose-50 p-3 text-sm text-rose-800">
+                                Text recognition failed: {doc.ocrError}
                             </p>
                         ) : doc.content?.trim() === '' ? (
                             <p className="text-sm text-slate-500 italic">No text was found in this document.</p>
