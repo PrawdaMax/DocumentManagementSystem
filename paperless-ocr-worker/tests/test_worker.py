@@ -1,9 +1,16 @@
 import json
 from unittest.mock import Mock, patch
 
-from ocr_worker.worker import BUCKET, RESULT_QUEUE, OcrWorker, extract_text
+from ocr_worker.worker import (
+    BUCKET,
+    MAX_ERROR_CHARS,
+    RESULT_QUEUE,
+    OcrWorker,
+    describe_error,
+    extract_text,
+)
 
-BODY = b'{"documentId": 1, "title": "Hello", "fileName": "HelloWorld.pdf", "objectKey": "1/HelloWorld.pdf"}'
+BODY = b'{"documentId": 1, "fileName": "HelloWorld.pdf", "objectKey": "3f2c9a1e.pdf"}'
 
 
 def make_worker(pdf=b"%PDF-1.4"):
@@ -19,11 +26,11 @@ def test_on_message_valid_message_sends_result_and_acks(extract_text):
 
     worker.on_message(channel, method, None, BODY)
 
-    storage.get_object.assert_called_once_with(BUCKET, "1/HelloWorld.pdf")
+    storage.get_object.assert_called_once_with(BUCKET, "3f2c9a1e.pdf")
     extract_text.assert_called_once_with(b"%PDF-1.4")
     publish = channel.basic_publish.call_args.kwargs
     assert publish["routing_key"] == RESULT_QUEUE
-    assert json.loads(publish["body"]) == {"documentId": 1, "content": "Hello World"}
+    assert json.loads(publish["body"]) == {"documentId": 1, "content": "Hello World", "error": None}
     assert publish["properties"].delivery_mode == 2
     channel.basic_ack.assert_called_once_with(delivery_tag=1)
 
@@ -58,26 +65,36 @@ def test_on_message_without_object_key_is_discarded():
     channel.basic_nack.assert_called_once_with(delivery_tag=1, requeue=False)
 
 
-def test_on_message_missing_file_is_discarded_without_result():
+def test_on_message_missing_file_sends_error_and_acks():
     worker, storage = make_worker()
-    storage.get_object.side_effect = Exception("NoSuchKey")
+    storage.get_object.side_effect = KeyError("NoSuchKey")
     channel, method = Mock(), Mock(delivery_tag=1)
 
     worker.on_message(channel, method, None, BODY)
 
-    channel.basic_publish.assert_not_called()
-    channel.basic_nack.assert_called_once_with(delivery_tag=1, requeue=False)
+    result = json.loads(channel.basic_publish.call_args.kwargs["body"])
+    assert result == {"documentId": 1, "content": None, "error": "KeyError: 'NoSuchKey'"}
+    channel.basic_ack.assert_called_once_with(delivery_tag=1)
+    channel.basic_nack.assert_not_called()
 
 
-@patch("ocr_worker.worker.extract_text", side_effect=Exception("Unable to get page count"))
-def test_on_message_broken_pdf_is_discarded(_):
+@patch("ocr_worker.worker.extract_text", side_effect=ValueError("Unable to get page count"))
+def test_on_message_broken_pdf_sends_error_and_acks(_, caplog):
     worker, _storage = make_worker(b"broken")
     channel, method = Mock(), Mock(delivery_tag=1)
 
     worker.on_message(channel, method, None, BODY)
 
-    channel.basic_publish.assert_not_called()
-    channel.basic_nack.assert_called_once_with(delivery_tag=1, requeue=False)
+    result = json.loads(channel.basic_publish.call_args.kwargs["body"])
+    assert result["content"] is None
+    assert result["error"] == "ValueError: Unable to get page count"
+    assert "OCR for document 1 failed" in caplog.text
+    channel.basic_ack.assert_called_once_with(delivery_tag=1)
+
+
+def test_describe_error_without_message_uses_type_and_is_shortened():
+    assert describe_error(RuntimeError()) == "RuntimeError"
+    assert len(describe_error(ValueError("x" * 5000))) == MAX_ERROR_CHARS
 
 
 @patch("ocr_worker.worker.pytesseract.image_to_string", side_effect=[" Page 1 \n", "Page 2"])

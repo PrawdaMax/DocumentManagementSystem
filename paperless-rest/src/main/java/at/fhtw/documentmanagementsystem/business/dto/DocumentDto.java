@@ -22,6 +22,7 @@ public class DocumentDto {
     private Instant uploadedAt;
     private DocumentStatus status;
     private String content;
+    private String ocrError;
     private String summary;
     private String summaryError;
 }

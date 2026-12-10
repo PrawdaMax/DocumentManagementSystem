@@ -27,7 +27,7 @@ public interface DocumentService {
 
     List<DocumentHistoryDto> getHistory(Long id);
 
-    void saveOcrResult(Long id, String content);
+    void saveOcrResult(Long id, String content, String error);
 
     void saveSummaryResult(Long id, String summary, String error);
 

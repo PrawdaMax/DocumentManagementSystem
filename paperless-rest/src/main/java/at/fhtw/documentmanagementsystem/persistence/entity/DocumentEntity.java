@@ -51,6 +51,9 @@ public class DocumentEntity {
     private String content;
 
     @Column(columnDefinition = "text")
+    private String ocrError;
+
+    @Column(columnDefinition = "text")
     private String summary;
 
     @Column(columnDefinition = "text")

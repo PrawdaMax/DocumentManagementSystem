@@ -9,8 +9,9 @@ und Android und spricht wie die Web-UI über nginx (Port 80, `/api`) mit dem RES
 - PDF-Upload mit optionalem Titel
 - Detailseite mit Metadaten, Zusammenfassung („Retry summary“ nach einem Fehler), erkanntem Text in einer
   scrollbaren Box, Statuswechsel mit Kommentar und Verlauf
-- Titel bearbeiten, Dokument löschen, PDF öffnen, mit denselben Regeln wie in der Web-UI: Ablehnen nur mit
-  Begründung, archivierte Dokumente sind schreibgeschützt, Löschen nur bei „Received“ oder „Rejected“
+- Titel, Zusammenfassung und erkannten Text bearbeiten, Dokument löschen, PDF öffnen, mit denselben Regeln wie in
+  der Web-UI: Ablehnen nur mit Begründung, Bearbeiten erst nach der Verarbeitung, archivierte Dokumente sind
+  schreibgeschützt, Löschen nur bei „Received“ oder „Rejected“
 - Eigener Name oben in der Liste („Your name“): wird auf dem Gerät gespeichert (AsyncStorage, bleibt nach Neustart
   und Updates erhalten) und bei Upload und Statuswechsel im Verlauf angezeigt
 - Liste und Detailseite aktualisieren sich selbst: alle 10 Sekunden (während der Verarbeitung alle 3 Sekunden) und
@@ -61,7 +62,7 @@ src/useAutoRefresh.ts        automatisches Neuladen (Intervall und Rückkehr in 
 src/app/_layout.tsx          Navigation (Expo Router) und Kopfzeile
 src/app/index.tsx            Dokumentliste, Suche, Upload
 src/app/documents/[id].tsx   Detailseite
-src/components/              AppButton, Dialog, EditTitleModal, ErrorBox, StatusBadge, StatusChange, UploadModal,
+src/components/              AppButton, Dialog, EditDocumentModal, ErrorBox, StatusBadge, StatusChange, UploadModal,
                              UserNameModal
 ```
 

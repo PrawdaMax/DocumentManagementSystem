@@ -112,6 +112,20 @@ services:
     depends_on:
       - rest
 
+  integration-test:
+    image: eclipse-temurin:25-jdk
+    profiles: [test]
+    working_dir: /app
+    volumes:
+      - ./paperless-rest:/app
+      - maven-cache:/root/.m2
+    command: ./mvnw -B verify -Pintegration-test -Dit.baseUrl=http://frontend
+    depends_on:
+      - frontend
+      - ocr-worker
+      - indexing-worker
+      - genai-worker
+
   ocr-worker:
     build: ./paperless-ocr-worker
     environment:
@@ -151,8 +165,26 @@ services:
     init: true
     restart: unless-stopped
 
+  batch:
+    build: ./paperless-batch
+    environment:
+      <<: *postgres-env
+      DB_HOST: db
+      BATCH_CRON: ${BATCH_CRON:-0 0 1 * * *}
+      BATCH_FILE_PATTERN: ${BATCH_FILE_PATTERN:-access-log-*.xml}
+      BATCH_INPUT_DIR: /data/input
+      BATCH_ARCHIVE_DIR: /data/archive
+      BATCH_ERROR_DIR: /data/error
+    volumes:
+      - ./batch-data:/data
+    depends_on:
+      db:
+        condition: service_healthy
+    restart: unless-stopped
+
 volumes:
   pgdata:
   rabbitmq-data:
   rustfs-data:
   elasticsearch-data:
+  maven-cache:

@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<accessLog source="intranet" date="2026-12-01">
+    <access documentId="1" count="12"/>
+    <access documentId="2" count="3"/>
+    <access documentId="3" count="7"/>
+</accessLog>

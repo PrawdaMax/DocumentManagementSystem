@@ -9,6 +9,7 @@ import {
     DocumentDto,
     DocumentHistoryDto,
     DocumentStatus,
+    DocumentUpdateDto,
     documentFileUrl,
     errorMessage,
     getDocument,
@@ -18,7 +19,7 @@ import {
     updateDocument,
 } from '@/api';
 import { AppButton } from '@/components/AppButton';
-import { EditTitleModal } from '@/components/EditTitleModal';
+import { EditDocumentModal } from '@/components/EditDocumentModal';
 import { ErrorBox } from '@/components/ErrorBox';
 import { StatusBadge } from '@/components/StatusBadge';
 import { StatusChange } from '@/components/StatusChange';
@@ -76,8 +77,8 @@ export default function DocumentScreen() {
         }
     }
 
-    async function saveTitle(title: string) {
-        setDocument(await updateDocument(doc.id, title));
+    async function save(update: DocumentUpdateDto) {
+        setDocument(await updateDocument(doc.id, update));
         setEditing(false);
     }
 
@@ -172,11 +173,18 @@ export default function DocumentScreen() {
                         {state === 'waiting-for-ocr' && (
                             <Text style={styles.italic}>The summary is created after text recognition.</Text>
                         )}
+                        {state === 'ocr-failed' && (
+                            <Text style={styles.italic}>No summary, because text recognition failed.</Text>
+                        )}
                     </Section>
                 )}
 
                 <Section title="Extracted Text">
-                    {doc.content == null ? (
+                    {doc.content == null && doc.ocrError ? (
+                        <View style={styles.summaryError}>
+                            <Text style={styles.summaryErrorText}>Text recognition failed: {doc.ocrError}</Text>
+                        </View>
+                    ) : doc.content == null ? (
                         <Text style={styles.italic}>
                             Text recognition is still running. This section updates automatically.
                         </Text>
@@ -209,7 +217,7 @@ export default function DocumentScreen() {
                 </Section>
             </View>
 
-            {editing && <EditTitleModal title={doc.title} onSave={saveTitle} onCancel={() => setEditing(false)} />}
+            {editing && <EditDocumentModal document={doc} onSave={save} onCancel={() => setEditing(false)} />}
         </ScrollView>
     );
 }

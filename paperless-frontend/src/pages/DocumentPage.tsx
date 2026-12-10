@@ -8,7 +8,7 @@ import { StatusChange } from '../components/StatusChange';
 import { formatBytes, formatDate } from '../format';
 import { STATUS } from '../status';
 import { summaryState } from '../summary';
-import type { DocumentDto, DocumentHistoryDto, DocumentStatus } from '../types';
+import type { DocumentDto, DocumentHistoryDto, DocumentStatus, DocumentUpdateDto } from '../types';
 import { useAutoRefresh } from '../useAutoRefresh';
 
 const HEADING_STYLE = 'mb-2 text-xs font-bold text-slate-400 uppercase';
@@ -36,8 +36,8 @@ export function DocumentPage() {
     const processing = ocrPending || summary === 'pending';
     useAutoRefresh(loadDocument, processing ? 5000 : 10000);
 
-    async function updateDocumentTitle(title: string) {
-        setDoc(await api.updateDocument(id, { title }));
+    async function saveDocument(update: DocumentUpdateDto) {
+        setDoc(await api.updateDocument(id, update));
         setFormOpen(false);
     }
 
@@ -120,6 +120,9 @@ export function DocumentPage() {
                             {summary === 'waiting-for-ocr' && (
                                 <p className="text-sm text-slate-500 italic">The summary is created after text recognition.</p>
                             )}
+                            {summary === 'ocr-failed' && (
+                                <p className="text-sm text-slate-500 italic">No summary, because text recognition failed.</p>
+                            )}
                             {summary === 'pending' && (
                                 <p className="text-sm text-slate-500 italic">Summary is being generated…</p>
                             )}
@@ -148,6 +151,10 @@ export function DocumentPage() {
                         {ocrPending ? (
                             <p className="text-sm text-slate-500 italic">
                                 Text recognition is still running. This section updates automatically.
+                            </p>
+                        ) : summary === 'ocr-failed' ? (
+                            <p className="rounded-md bg-rose-50 p-3 text-sm text-rose-800">
+                                Text recognition failed: {doc.ocrError}
                             </p>
                         ) : doc.content?.trim() === '' ? (
                             <p className="text-sm text-slate-500 italic">No text was found in this document.</p>
@@ -183,14 +190,14 @@ export function DocumentPage() {
                 </div>
                 )}
 
-            {doc && formOpen && <DocumentForm doc={doc} onSaveTitle={updateDocumentTitle} onCancel={() => setFormOpen(false)} />}
+            {doc && formOpen && <DocumentForm doc={doc} onSave={saveDocument} onCancel={() => setFormOpen(false)} />}
         </div>
     );
 }
 
 function lockHint(status: DocumentStatus) {
-    if (!STATUS[status].canEdit) return 'Archived documents are read-only.';
     if (status === 'PROCESSING') return 'Text recognition and summary are running, then the status changes to In Review.';
+    if (!STATUS[status].canEdit) return 'Archived documents are read-only.';
     if (!STATUS[status].canDelete) return 'Only received or rejected documents can be deleted.';
     return null;
 }

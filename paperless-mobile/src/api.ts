@@ -15,8 +15,15 @@ export interface DocumentDto {
     uploadedAt: string;
     status: DocumentStatus;
     content?: string | null;
+    ocrError?: string | null;
     summary?: string | null;
     summaryError?: string | null;
+}
+
+export interface DocumentUpdateDto {
+    title: string;
+    summary?: string | null;
+    content?: string | null;
 }
 
 export interface DocumentHistoryDto {
@@ -59,8 +66,8 @@ export function getHistory(id: string) {
     return request<DocumentHistoryDto[]>(`/${id}/history`);
 }
 
-export function updateDocument(id: number, title: string) {
-    return request<DocumentDto>(`/${id}`, 'PUT', { title });
+export function updateDocument(id: number, update: DocumentUpdateDto) {
+    return request<DocumentDto>(`/${id}`, 'PUT', update);
 }
 
 export function changeStatus(id: number, status: DocumentStatus, comment: string | null) {
@@ -104,10 +111,10 @@ export function documentFileUrl(id: number) {
     return `${API_URL}/${id}/file`;
 }
 
-export type SummaryState = 'waiting-for-ocr' | 'pending' | 'done' | 'failed' | 'unavailable';
+export type SummaryState = 'waiting-for-ocr' | 'ocr-failed' | 'pending' | 'done' | 'failed' | 'unavailable';
 
 export function summaryState(doc: DocumentDto): SummaryState {
-    if (doc.content == null) return 'waiting-for-ocr';
+    if (doc.content == null) return doc.ocrError ? 'ocr-failed' : 'waiting-for-ocr';
     if (doc.summary) return 'done';
     if (doc.summaryError) return 'failed';
     if (doc.summary === null && doc.summaryError === null) return 'pending';
