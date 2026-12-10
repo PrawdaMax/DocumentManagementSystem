@@ -489,6 +489,20 @@ Stacktrace und im REST-Server als WARN.
   vertraulichen PDFs hochladen.
 - **Lange Texte werden gekürzt:** An Gemini gehen höchstens die ersten 50 000 Zeichen eines Dokuments.
 
+## Zeiterfassung
+
+Ungefährer Aufwand pro Person und Sprint in Stunden.
+
+| Sprint    | Andrij                                                                                   |   Std. | Maximilian                                                                                       |   Std. |
+|-----------|------------------------------------------------------------------------------------------|-------:|--------------------------------------------------------------------------------------------------|-------:|
+| 1         | Projekt-Setup, Datenbank und Docker, REST-API mit Unit-Tests, Dokumentstatus mit Verlauf |     10 | GitHub-Repository, Kanban-Board und Issues                                                       |      3 |
+| 2         | Zugangsdaten in `.env`, Web-UI in Komponenten, Detailseite und Validierung               |      5 | Web-UI mit nginx und Docker                                                                      |      7 |
+| 3         | RabbitMQ in Compose, OCR-Worker, Fixes nach dem Merge, CI, README                        |      9 | Upload in REST-Server und Web-UI, Nachrichten an RabbitMQ, Exceptions pro Schicht, Logging       |     10 |
+| 4         | PDFs in RustFS, OCR-Ergebnis speichern, Volltextsuche, PDF-Ansicht, README               |     17 | OCR- und Indexing-Worker, RustFS, Elasticsearch und Kibana, MapStruct, Web-UI für Text und Suche |     15 |
+| 5         | Smartphone-App, Prüf-Workflow (Status `PROCESSING`, Namen, automatisches Neuladen)       |     12 | GenAI-Worker, Zusammenfassung im REST-Server und in der Web-UI                                   |     13 |
+| 6         | Batch-Anwendung, Zusammenfassung und OCR-Text bearbeiten                                 |     13 | Integrationstest mit CI-Job, README für Sprint 6, Fix für gescheiterte OCR                       |     15 |
+| **Summe** |                                                                                          | **66** |                                                                                                  | **63** |
+
 ## Lessons Learned
 
 - Schnittstellen vorher gemeinsam festlegen: Durch den festgelegten Nachrichtenvertrag ließen sich GenAI-Worker
