@@ -1,0 +1,119 @@
+@startuml architecture
+' Document Management System – Services & Technologien
+' Rendern: z. B. mit dem PlantUML-Plugin in IntelliJ/VS Code oder
+'   docker run --rm -v "$PWD/doc:/data" plantuml/plantuml -tsvg /data/architecture.puml
+
+title Document Management System – Services & Technologien
+
+skinparam shadowing false
+skinparam roundCorner 10
+skinparam defaultFontName "Segoe UI"
+skinparam defaultFontSize 12
+skinparam ArrowThickness 1.6
+skinparam packageStyle rectangle
+skinparam rectangle {
+  BackgroundColor<<Java>> #FDEBD8
+  BorderColor<<Java>> #B45309
+  BackgroundColor<<Python>> #DBEAFE
+  BorderColor<<Python>> #1D4ED8
+  BackgroundColor<<TypeScript>> #CFFAFE
+  BorderColor<<TypeScript>> #0E7490
+  BackgroundColor<<Infrastruktur>> #F1F5F9
+  BorderColor<<Infrastruktur>> #475569
+  BackgroundColor<<extern>> #FFE4E6
+  BorderColor<<extern>> #BE123C
+}
+skinparam database {
+  BackgroundColor #F1F5F9
+  BorderColor #475569
+}
+skinparam queue {
+  BackgroundColor #FFF7ED
+  BorderColor #EA580C
+}
+
+package "Clients / extern" {
+  rectangle "**Web-UI (Browser)**\nTypeScript 6\nReact 19 · React Router 8\nTailwind CSS 4 · Vite 8" <<TypeScript>> as webui
+  rectangle "**Smartphone-App**\nTypeScript\nReact Native 0.88\nExpo SDK 58 · Expo Router" <<TypeScript>> as mobile
+  rectangle "**Integrationstest**\nJava 25\nJUnit · Maven Failsafe" <<Java>> as it
+  rectangle "**Externe Systeme**\nXML-Dateien" <<extern>> as extsys
+}
+
+rectangle "**Gemini API**\nGoogle (extern)" <<extern>> as gemini
+folder "**batch-data/**\nHost-Ordner (Bind-Mount)" as batchdata
+
+package "Docker Compose" {
+  rectangle "**frontend**\nnginx (alpine) · :80\nBuild: Node 24" <<Infrastruktur>> as frontend
+
+  rectangle "**rest**\nJava 25 · Spring Boot 4.1 · :8081\nSpring Web MVC · Spring AMQP\nSpring Data JPA · Hibernate\nMapStruct · Lombok · Maven\nMinIO Java SDK · Elasticsearch Java Client" <<Java>> as rest
+
+  rectangle "**rabbitmq**\nRabbitMQ 4 · :5672 / :15672" <<Infrastruktur>> as rabbit {
+    queue "ocr-queue" as q1
+    queue "ocr-result-queue" as q2
+    queue "index-queue" as q3
+    queue "genai-queue" as q4
+    queue "genai-result-queue" as q5
+  }
+
+  rectangle "**ocr-worker**\nPython 3.14\npika · minio · pdf2image\nTesseract (pytesseract)" <<Python>> as ocr
+  rectangle "**indexing-worker**\nPython 3.14\npika · elasticsearch-py" <<Python>> as indexer
+  rectangle "**genai-worker**\nPython 3.14\npika · google-genai" <<Python>> as genai
+
+  database "**db**\nPostgreSQL 18 · :5432" as db
+  database "**elasticsearch**\nElasticsearch 9.5.5 · :9200" as es
+  database "**rustfs**\nRustFS 1.0.4 · :9000\nS3-kompatibler Objektspeicher" as rustfs
+  rectangle "**kibana**\nKibana 9.5.5 · :5601" <<Infrastruktur>> as kibana
+
+  rectangle "**batch**\nJava 25 · Spring Boot 4.1\nSpring Data JPA · Jackson XML" <<Java>> as batch
+}
+
+' HTTP / REST
+webui -[#2563EB]-> frontend : HTTP
+mobile -[#2563EB]-> frontend : HTTP
+it -[#2563EB]-> frontend : HTTP
+frontend -[#2563EB]-> rest : HTTP
+
+' AMQP
+rest <-[#EA580C]-> rabbit : AMQP
+rabbit <-[#EA580C]-> ocr : AMQP
+rabbit <-[#EA580C]-> indexer : AMQP
+rabbit <-[#EA580C]-> genai : AMQP
+
+' JDBC
+rest -[#16A34A]-> db : JDBC
+batch -[#16A34A]-> db : JDBC
+
+' S3
+rest -[#9333EA]-> rustfs : S3-API
+ocr -[#9333EA]-> rustfs : S3-API
+
+' Elasticsearch REST
+rest -[#0D9488]-> es : HTTP/JSON
+indexer -[#0D9488]-> es : HTTP/JSON
+kibana -[#0D9488]-> es : HTTP
+
+' HTTPS extern
+genai -[#DC2626]-> gemini : HTTPS
+
+' Dateisystem
+extsys .[#64748B].> batchdata
+batch .[#64748B].> batchdata : Dateisystem
+
+legend right
+  |= Farbe |= Kommunikation |
+  |<#2563EB>| HTTP / REST |
+  |<#EA580C>| AMQP (RabbitMQ) |
+  |<#16A34A>| JDBC / SQL |
+  |<#9333EA>| S3-API |
+  |<#0D9488>| Elasticsearch REST |
+  |<#DC2626>| HTTPS (Internet) |
+  |<#64748B>| Dateisystem |
+  |= Hintergrund |= Sprache / Art |
+  |<#FDEBD8>| Java |
+  |<#DBEAFE>| Python |
+  |<#CFFAFE>| TypeScript |
+  |<#F1F5F9>| Infrastruktur |
+  |<#FFE4E6>| extern |
+endlegend
+
+@enduml
