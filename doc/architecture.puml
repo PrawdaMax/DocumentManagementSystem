@@ -1,0 +1,184 @@
+@startuml architecture
+' Document Management System – Systemarchitektur (Stand Sprint 6)
+' Rendern: z. B. mit dem PlantUML-Plugin in IntelliJ/VS Code oder
+'   docker run --rm -v "$PWD/doc:/data" plantuml/plantuml -tsvg /data/architecture.puml
+
+title Document Management System – Systemarchitektur (Stand Sprint 6)
+
+skinparam shadowing false
+skinparam roundCorner 10
+skinparam defaultFontName "Segoe UI"
+skinparam defaultFontSize 12
+skinparam ArrowThickness 1.6
+skinparam nodesep 50
+skinparam ranksep 70
+skinparam packageStyle rectangle
+skinparam rectangle {
+  BackgroundColor<<Java>> #FDEBD8
+  BorderColor<<Java>> #B45309
+  BackgroundColor<<Python>> #DBEAFE
+  BorderColor<<Python>> #1D4ED8
+  BackgroundColor<<TypeScript>> #CFFAFE
+  BorderColor<<TypeScript>> #0E7490
+  BackgroundColor<<Infrastruktur>> #F1F5F9
+  BorderColor<<Infrastruktur>> #475569
+  BackgroundColor<<extern>> #FFE4E6
+  BorderColor<<extern>> #BE123C
+}
+skinparam database {
+  BackgroundColor #F1F5F9
+  BorderColor #475569
+}
+skinparam queue {
+  BackgroundColor #FFF7ED
+  BorderColor #EA580C
+}
+skinparam folder {
+  BackgroundColor #F8FAFC
+  BorderColor #64748B
+}
+
+' ------------------------------------------------------------------ Clients
+package "Clients / außerhalb" {
+  rectangle "**Browser – Web-UI (SPA)**\nReact 19 · TypeScript 6\nReact Router 8 · Tailwind CSS 4\nBuild: Vite 8 (Node 24) · Lint: oxlint\nAufruf: http://localhost" <<TypeScript>> as browser
+
+  rectangle "**Smartphone-App** (paperless-mobile)\nReact Native 0.88 · Expo SDK 58\nExpo Router · TypeScript\nläuft in Expo Go (Dev-Server :8082)\nfetch / XHR an http://<host>/api/documents" <<TypeScript>> as mobile
+
+  rectangle "**Integrationstest** DocumentWorkflowIT\nJUnit · Maven Failsafe\nImage eclipse-temurin:25-jdk\nCompose-Profil test\ndocker compose run integration-test" <<Java>> as it
+
+  rectangle "**Externe Systeme**\nliefern Access-Logs als XML\n(access-log-*.xml)" <<extern>> as extsys
+}
+
+rectangle "**Google Gemini API**\nextern, HTTPS / REST\nAPI-Key: GEMINI_API_KEY (.env)\nModell: GEMINI_MODEL (gemini-3.8-flash)" <<extern>> as gemini
+
+folder "**batch-data/** (Host-Ordner)\nBind-Mount ./batch-data → /data\ninput/ · archive/ · error/" as batchdata
+
+' ------------------------------------------------------------------ Docker Compose
+package "Docker Compose – Netzwerk default (Service-Name = Hostname)" {
+
+  rectangle "**frontend**\nnginx (alpine) · Port 80\nMulti-Stage: node:24-alpine → nginx:alpine\n/ → statisches Web-UI (SPA-Fallback)\n/api → proxy_pass http://rest:8081\nclient_max_body_size 25M" <<Infrastruktur>> as frontend
+
+  rectangle "**rest – REST-Server**\nJava 25 · Spring Boot 4.1 · Port 8081\nSpring Web MVC · Spring Data JPA · Spring AMQP\nMapStruct · Lombok · Bean Validation · Maven" <<Java>> as rest {
+    rectangle "**presentation**\nDocumentController (REST)\nOcrResultListener · GenAiResultListener\nGlobalExceptionHandler (Problem Details)" as l_pres
+    rectangle "**business**\nDocumentService · DocumentSearchService\nDTOs · MapStruct-Mapper\nUpload-Validierung · Statuswechsel" as l_bus
+    rectangle "**persistence**\nDocumentEntity · DocumentHistoryEntity\nSpring-Data-Repositories (Hibernate)" as l_pers
+    rectangle "**messaging**\nRabbitMessagePublisher · RabbitMqConfig\nRecords als JSON (JacksonJsonMessageConverter)" as l_msg
+    rectangle "**storage**\nS3FileStorage – MinIO Java SDK 9\nBucket documents" as l_sto
+    rectangle "**search**\nElasticsearchSearchIndex – Elasticsearch Java Client\nmulti_match title + content, fuzziness AUTO" as l_sea
+
+    l_pres -down-> l_bus
+    l_bus -down-> l_pers
+    l_bus -down-> l_msg
+    l_bus -down-> l_sto
+    l_bus -down-> l_sea
+  }
+
+  rectangle "**rabbitmq**\nRabbitMQ 4 (management-alpine)\nAMQP 0-9-1 :5672 · Management-UI :15672\nDefault-Exchange · durable Queues · JSON" <<Infrastruktur>> as rabbit {
+    queue "**ocr-queue**\n{documentId, fileName, objectKey}" as q_ocr
+    queue "**ocr-result-queue**\n{documentId, content, error}" as q_ocr_res
+    queue "**index-queue**\n{documentId, title, content}" as q_idx
+    queue "**genai-queue**\n{documentId, content}" as q_gen
+    queue "**genai-result-queue**\n{documentId, summary, error}" as q_gen_res
+  }
+
+  rectangle "**ocr-worker**\nPython 3.14 (python:3.14-slim, USER nobody)\npika 1.4 · minio 7.2 · pdf2image 1.17 (Poppler)\npytesseract 0.3 → Tesseract OCR (deu+eng)\nPDF → Bilder (300 dpi) → Text je Seite\nprefetch_count=1 · ack / nack ohne Requeue" <<Python>> as ocr
+
+  rectangle "**indexing-worker**\nPython 3.14\npika 1.4 · elasticsearch-py 9.5\nindex(documents, id = documentId)\nRetry bei Verbindungsfehlern / Timeouts" <<Python>> as indexer
+
+  rectangle "**genai-worker**\nPython 3.14\npika 1.4 · google-genai 3.6 (Gemini SDK)\nmodels.generate_content(Prompt + OCR-Text)\nFehler → Feld error statt summary" <<Python>> as genai
+
+  database "**db**\nPostgreSQL 18 (alpine) · :5432\nVolume pgdata\nTabellen: documents, document_history (rest)\ndocument_access (batch)" as db
+
+  database "**rustfs**\nRustFS 1.0.4 – S3-kompatibler Objektspeicher (Rust)\nS3-API :9000 · Konsole :9090\nBucket documents (hochgeladene PDFs)\nVolume rustfs-data" as rustfs
+
+  database "**elasticsearch**\nElasticsearch 9.5.5 · :9200\nsingle-node · Security aus (Dev) · Heap 512 MB\nIndex documents {title, content}\nVolume elasticsearch-data" as es
+
+  rectangle "**kibana**\nKibana 9.5.5 · :5601\nIndex ansehen / Dev-Tools" <<Infrastruktur>> as kibana
+
+  rectangle "**batch**\nJava 25 · Spring Boot 4.1\nSpring Data JPA · Jackson XML\nXSD-Validierung (access-log.xsd)\n@Scheduled(cron = BATCH_CRON), Default 01:00\nsummiert Zugriffe je Dokument" <<Java>> as batch
+}
+
+' ------------------------------------------------------------------ Verbindungen
+' HTTP / REST (blau)
+browser -[#2563EB]-> frontend : HTTP :80
+mobile -[#2563EB]-> frontend : HTTP :80 /api
+it -[#2563EB]-> frontend : HTTP /api\n(im Compose-Netz)
+frontend -[#2563EB]-> l_pres : **(1)** HTTP /api\n(Reverse-Proxy)
+
+' AMQP (orange)
+l_msg -[#EA580C]-> q_ocr : **(3)** OcrMessage
+q_ocr -[#EA580C]-> ocr : AMQP
+ocr -[#EA580C]-> q_ocr_res : **(5)** OCR-Text / Fehler
+q_ocr_res -[#EA580C]-> l_pres : OcrResultListener
+l_msg -[#EA580C]-> q_idx : **(6)** IndexMessage
+q_idx -[#EA580C]-> indexer : AMQP
+l_msg -[#EA580C]-> q_gen : **(7)** GenAiMessage
+q_gen -[#EA580C]-> genai : AMQP
+genai -[#EA580C]-> q_gen_res : **(8)** Summary / Fehler
+q_gen_res -[#EA580C]-> l_pres : GenAiResultListener
+
+' JDBC (grün)
+l_pers -[#16A34A]-> db : **(2)** JDBC / Hibernate
+batch -[#16A34A]-> db : JDBC (document_access)
+
+' S3 (lila)
+l_sto -[#9333EA]-> rustfs : **(2)** S3 PUT / GET / DELETE
+ocr -[#9333EA]-> rustfs : **(4)** S3 GET (PDF laden)
+
+' Elasticsearch REST (türkis)
+l_sea -[#0D9488]-> es : **(9)** HTTP/JSON – Suche
+indexer -[#0D9488]-> es : HTTP/JSON – index
+kibana -[#0D9488]-> es : HTTP
+
+' HTTPS extern (rot)
+genai -[#DC2626]-> gemini : HTTPS generate_content
+
+' Dateisystem (grau, gestrichelt)
+extsys .[#64748B].> batchdata : **(B)** legen XML-Dateien ab
+batch .[#64748B].> batchdata : liest input/,\nverschiebt nach archive/ oder error/
+
+' ------------------------------------------------------------------ Legende
+legend right
+  |= Farbe |= Kommunikation |
+  |<#2563EB>| HTTP / REST (JSON, multipart) |
+  |<#EA580C>| AMQP über RabbitMQ (JSON) |
+  |<#16A34A>| JDBC / SQL (JPA, Hibernate) |
+  |<#9333EA>| S3-API (MinIO-Client) |
+  |<#0D9488>| Elasticsearch REST-API |
+  |<#DC2626>| HTTPS ins Internet |
+  |<#64748B>| Dateisystem (Bind-Mount, gestrichelt) |
+  |= Hintergrund |= Sprache / Art |
+  |<#FDEBD8>| Java |
+  |<#DBEAFE>| Python |
+  |<#CFFAFE>| TypeScript |
+  |<#F1F5F9>| Infrastruktur |
+  |<#FFE4E6>| extern |
+
+  **Ablauf Upload → OCR → Index → Zusammenfassung**
+  (1) POST /api/documents (multipart) über nginx an rest
+  (2) PDF → RustFS, Zeile in PostgreSQL, Status PROCESSING
+  (3) rest sendet OcrMessage in ocr-queue
+  (4) ocr-worker lädt das PDF aus RustFS, Tesseract liest den Text
+  (5) OcrResultMessage → rest speichert den Text
+  (6) IndexMessage → indexing-worker → Elasticsearch
+  (7) GenAiMessage → genai-worker → Google Gemini
+  (8) GenAiResultMessage → rest speichert die Summary → IN_REVIEW
+  (9) Suche: GET /search?query → Elasticsearch (IDs) → PostgreSQL
+  (B) Batch: jede Nacht 01:00 XML-Logs → Tabelle document_access
+
+  **REST-API /api/documents**
+  GET / · GET /search?query= · GET /{id} · GET /{id}/file
+  POST / (Upload) · PUT /{id} · DELETE /{id}
+  PATCH /{id}/status · GET /{id}/history · POST /{id}/summary
+  Status: RECEIVED · PROCESSING · IN_REVIEW · DONE · REJECTED · ARCHIVED
+
+  **Build, Test & CI**
+  Java: Multi-Stage eclipse-temurin:25-jdk (mvnw package) → 25-jre
+  Python: python:3.14-slim · Web-UI: node:24-alpine → nginx:alpine
+  GitHub Actions (on push): rest + batch mvnw verify (JUnit, JaCoCo),
+  Worker pytest + ruff, frontend npm ci + oxlint + build,
+  integration-test: compose up --wait + DocumentWorkflowIT
+  Konfiguration: .env (optional), sonst Dev-Defaults aus docker-compose.yml
+endlegend
+
+@enduml
